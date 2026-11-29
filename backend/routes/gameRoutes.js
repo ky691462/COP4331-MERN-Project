@@ -3,7 +3,7 @@ const router = express.Router();
 const requireAuth = require('../middleware/auth');
 
 const {
-    listThemes, createGame, joinGame, getGame, setTheme,
+    listThemes, createGame, joinGame, getGame, setTheme, updateSettings,
     startRound, openVoting, castVote, finishVoting, leaveGame
 } = require('../controllers/gameController');
 
@@ -15,6 +15,7 @@ router.post('/games', requireAuth, createGame);
 router.post('/games/join', requireAuth, joinGame);
 router.get('/games/:code', requireAuth, getGame);
 router.put('/games/:code/theme', requireAuth, setTheme);
+router.put('/games/:code/settings', requireAuth, updateSettings);
 router.post('/games/:code/start', requireAuth, startRound);
 router.post('/games/:code/voting', requireAuth, openVoting);
 router.post('/games/:code/vote', requireAuth, castVote);

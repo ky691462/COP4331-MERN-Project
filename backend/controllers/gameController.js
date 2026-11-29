@@ -2,7 +2,7 @@ const crypto = require('crypto');
 const mongoose = require('mongoose');
 const Game = require('../models/Game');
 const User = require('../models/User');
-const { themes, findTheme, inSeason, publicTheme } = require('../data/themes');
+const { themes, findTheme, inSeason, publicTheme, hintFor } = require('../data/themes');
 
 const MIN_PLAYERS = 3;
 const MAX_PLAYERS = 12;
@@ -93,7 +93,13 @@ const finishRound = (game) => {
         if (!caught && sameId(p.userId, game.impostorId)) p.score += 2;
     }
 
-    game.lastResult = { impostorId: game.impostorId, word: game.word, caught, tally };
+    game.lastResult = {
+        impostorId: game.impostorId,
+        word: game.word,
+        hint: game.hintsEnabled ? game.hint : null,
+        caught,
+        tally
+    };
     game.status = 'results';
 };
 
@@ -102,6 +108,7 @@ const allVoted = (game) => game.players.every((p) => p.vote != null);
 const resetRound = (game) => {
     game.status = 'lobby';
     game.word = null;
+    game.hint = null;
     game.impostorId = null;
     game.players.forEach((p) => { p.vote = null; });
 };
@@ -126,6 +133,8 @@ const viewFor = (game, userId) => {
             impostorId: r.impostorId,
             impostorNickname: nameOf(r.impostorId),
             word: r.word,
+            // Shown to everyone once the round is over
+            hint: r.hint || null,
             caught: r.caught,
             votes: game.players.map((p) => ({
                 userId: p.userId,
@@ -142,6 +151,9 @@ const viewFor = (game, userId) => {
         round: game.round,
         theme: theme ? publicTheme(theme) : { id: game.theme, name: game.theme },
         hostId: game.hostId,
+        // Settings the host controls. Everyone can see them, so the players know
+        // whether the impostor got a hint this round.
+        settings: { hints: game.hintsEnabled },
         minPlayers: MIN_PLAYERS,
         maxPlayers: MAX_PLAYERS,
         players: game.players.map((p) => ({
@@ -158,6 +170,8 @@ const viewFor = (game, userId) => {
             isImpostor,
             // The impostor gets no word, only the theme.
             word: inRound && !isImpostor ? game.word : null,
+            // Only the impostor gets the hint, and only when the host has hints on.
+            hint: isImpostor && game.hintsEnabled ? game.hint : null,
             vote: game.status === 'voting' || game.status === 'results' ? me.vote : null
         },
         canStart: isHost && ['lobby', 'results'].includes(game.status) && game.players.length >= MIN_PLAYERS,
@@ -248,6 +262,21 @@ const setTheme = handle(async (req, res) => {
     res.json(viewFor(game, req.userId));
 });
 
+// PUT /api/games/:code/settings  { hints }   (host, between rounds)
+// Only the fields that are sent are changed.
+const updateSettings = handle(async (req, res) => {
+    const { hints } = req.body;
+    if (hints !== undefined && typeof hints !== 'boolean') {
+        throw new HttpError(400, 'hints must be true or false.');
+    }
+    const game = await mutate(req.params.code, (g) => {
+        requireHost(g, req.userId);
+        requireStatus(g, 'lobby', 'results');
+        if (hints !== undefined) g.hintsEnabled = hints;
+    });
+    res.json(viewFor(game, req.userId));
+});
+
 // POST /api/games/:code/start   (host) — starts the first or the next round
 const startRound = handle(async (req, res) => {
     const game = await mutate(req.params.code, (g) => {
@@ -264,6 +293,9 @@ const startRound = handle(async (req, res) => {
             unused = words;
         }
         g.word = randomItem(unused);
+        // Save this word's hint with the round (see data/themes.js). If a word
+        // has no hint, the impostor is told there's no hint this round.
+        g.hint = hintFor(g.theme, g.word);
         g.usedWords.push(g.word);
         g.impostorId = randomItem(g.players).userId;
         g.players.forEach((p) => { p.vote = null; });
@@ -334,6 +366,6 @@ const leaveGame = handle(async (req, res) => {
 });
 
 module.exports = {
-    listThemes, createGame, joinGame, getGame, setTheme,
+    listThemes, createGame, joinGame, getGame, setTheme, updateSettings,
     startRound, openVoting, castVote, finishVoting, leaveGame
 };

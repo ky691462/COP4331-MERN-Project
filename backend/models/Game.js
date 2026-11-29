@@ -12,6 +12,8 @@ const playerSchema = new mongoose.Schema({
 const resultSchema = new mongoose.Schema({
     impostorId: mongoose.Schema.Types.ObjectId,
     word: String,
+    // The hint the impostor got that round (null when hints were off)
+    hint: { type: String, default: null },
     caught: Boolean,
     // userId (as string) -> number of votes received
     tally: { type: Map, of: Number }
@@ -30,6 +32,10 @@ const gameSchema = new mongoose.Schema({
     },
     round: { type: Number, default: 0 },
     word: { type: String, default: null },
+    // The vague hint for this round's word (only the impostor sees it).
+    hint: { type: String, default: null },
+    // Host setting: give the impostor a hint each round. Changed between rounds.
+    hintsEnabled: { type: Boolean, default: true },
     impostorId: { type: mongoose.Schema.Types.ObjectId, default: null },
     usedWords: { type: [String], default: [] },
     players: { type: [playerSchema], default: [] },

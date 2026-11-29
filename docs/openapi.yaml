@@ -60,6 +60,11 @@ components:
         round: { type: integer, example: 1 }
         theme: { $ref: '#/components/schemas/Theme' }
         hostId: { type: string }
+        settings:
+          type: object
+          description: Host settings, visible to everyone
+          properties:
+            hints: { type: boolean, example: true, description: Whether the impostor gets a hint each round }
         minPlayers: { type: integer, example: 3 }
         maxPlayers: { type: integer, example: 12 }
         players:
@@ -73,6 +78,7 @@ components:
             isHost: { type: boolean }
             isImpostor: { type: boolean }
             word: { type: string, nullable: true, example: Pumpkin, description: Null for the impostor }
+            hint: { type: string, nullable: true, example: Orange and round, description: Only for the impostor, and only when hints are on }
             vote: { type: string, nullable: true }
         canStart: { type: boolean }
         result:
@@ -83,6 +89,7 @@ components:
             impostorId: { type: string }
             impostorNickname: { type: string, example: Ben }
             word: { type: string, example: Pumpkin }
+            hint: { type: string, nullable: true, example: Orange and round, description: The impostor's hint that round (null if hints were off) }
             caught: { type: boolean }
             votes:
               type: array
@@ -331,6 +338,25 @@ paths:
                 theme: { type: string, example: animals }
       responses:
         '200': { $ref: '#/components/responses/Game' }
+        '403': { $ref: '#/components/responses/Error' }
+        '409': { $ref: '#/components/responses/Error' }
+  /games/{code}/settings:
+    put:
+      tags: [Games]
+      summary: Change game settings (host, between rounds). Only the fields sent are changed.
+      security: [{ bearerAuth: [] }]
+      parameters: [{ $ref: '#/components/parameters/code' }]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                hints: { type: boolean, example: false, description: Give the impostor a hint each round }
+      responses:
+        '200': { $ref: '#/components/responses/Game' }
+        '400': { $ref: '#/components/responses/Error' }
         '403': { $ref: '#/components/responses/Error' }
         '409': { $ref: '#/components/responses/Error' }
   /games/{code}/start:

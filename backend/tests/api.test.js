@@ -15,6 +15,7 @@ const app = require('../server');
 const { sent } = require('../services/mailer');
 const User = require('../models/User');
 const Game = require('../models/Game');
+const { hintFor } = require('../data/themes');
 
 const MONGO_URI = process.env.MONGO_TEST_URI || 'mongodb://127.0.0.1:27017/impostor_test';
 const PASSWORD = 'Secret#123';
@@ -133,6 +134,7 @@ describe('a full game', () => {
         assert.equal(res.body.theme.kind, 'holiday');
         assert.equal(res.body.you.isHost, true);
         assert.equal(res.body.canStart, false);
+        assert.equal(res.body.settings.hints, true); // hints are on by default
     });
 
     test('unknown theme is rejected', async () => {
@@ -162,7 +164,7 @@ describe('a full game', () => {
         assert.equal(res.body.theme.id, 'animals');
     });
 
-    let impostor;
+    let impostor, hint;
     test('starting deals one impostor and the same word to everyone else', async () => {
         await request(app).post(`/api/games/${code}/start`).set(as(host)).expect(200);
 
@@ -178,6 +180,20 @@ describe('a full game', () => {
         views.forEach((v) => assert.equal(v.body.status, 'reveal'));
 
         impostor = [host, ana, ben].find((u) => u.id === impostors[0].body.you.userId);
+
+        // Hints: only the impostor gets one, and it's the hint for this word.
+        const word = crew[0].body.you.word;
+        hint = impostors[0].body.you.hint;
+        assert.equal(hint, hintFor('animals', word));
+        assert.ok(hint);
+        crew.forEach((v) => assert.equal(v.body.you.hint, null));
+        views.forEach((v) => assert.equal(v.body.settings.hints, true));
+    });
+
+    test('hint settings: host only, true/false only, not during a round', async () => {
+        await request(app).put(`/api/games/${code}/settings`).set(as(ana)).send({ hints: false }).expect(403);
+        await request(app).put(`/api/games/${code}/settings`).set(as(host)).send({ hints: 'no' }).expect(400);
+        await request(app).put(`/api/games/${code}/settings`).set(as(host)).send({ hints: false }).expect(409);
     });
 
     test('nobody can join mid-round', async () => {
@@ -202,17 +218,33 @@ describe('a full game', () => {
         assert.equal(res.body.status, 'results');
         assert.equal(res.body.result.caught, true);
         assert.equal(res.body.result.impostorId, impostor.id);
+        assert.equal(res.body.result.hint, hint); // everyone sees the hint once it's over
         assert.equal(res.body.result.votes[0].votes, 2);
         const scores = Object.fromEntries(res.body.players.map((p) => [p.userId, p.score]));
         assert.equal(scores[impostor.id], 0);
         voters.filter((u) => u !== impostor).forEach((u) => assert.equal(scores[u.id], 1));
     });
 
-    test('someone can join between rounds and the next round starts', async () => {
+    test('host turns hints off between rounds', async () => {
+        const res = await request(app).put(`/api/games/${code}/settings`).set(as(host))
+            .send({ hints: false }).expect(200);
+        assert.equal(res.body.settings.hints, false);
+        assert.equal(res.body.status, 'results');
+    });
+
+    test('someone can join between rounds and the next round starts with no hint', async () => {
         await request(app).post('/api/games/join').set(as(cal)).send({ code, nickname: 'Cal' }).expect(200);
         const res = await request(app).post(`/api/games/${code}/start`).set(as(host)).expect(200);
         assert.equal(res.body.round, 2);
         assert.equal(res.body.result, null);
+
+        const views = await Promise.all([host, ana, ben, cal].map((u) =>
+            request(app).get(`/api/games/${code}`).set(as(u)).expect(200)));
+        assert.equal(views.filter((v) => v.body.you.isImpostor).length, 1);
+        views.forEach((v) => {
+            assert.equal(v.body.you.hint, null);
+            assert.equal(v.body.settings.hints, false);
+        });
     });
 
     test('host can end voting early; a tie means the impostor escapes', async () => {
@@ -220,6 +252,7 @@ describe('a full game', () => {
         const res = await request(app).post(`/api/games/${code}/finish`).set(as(host)).expect(200);
         assert.equal(res.body.status, 'results');
         assert.equal(res.body.result.caught, false);
+        assert.equal(res.body.result.hint, null); // hints were off this round
     });
 
     test('host leaving hands the game to someone else', async () => {
