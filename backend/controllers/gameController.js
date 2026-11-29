@@ -80,8 +80,15 @@ const addMessage = (game, kind, player, text) => {
 };
 
 // The turn that's up now, or null when every player has had a turn.
-const currentTurn = (game) => game.turns[game.turnIndex] || null;
-const cluesDone = (game) => game.turnIndex >= game.turns.length;
+// No turn is up until everyone is ready (see /ready and /clues/start).
+const currentTurn = (game) => (game.cluesStarted ? game.turns[game.turnIndex] || null : null);
+const cluesDone = (game) => game.cluesStarted && game.turnIndex >= game.turns.length;
+const allReady = (game) => game.players.every((p) => p.ready);
+const beginClues = (game) => {
+    game.cluesStarted = true;
+    const first = game.turns[0] && findPlayer(game, game.turns[0].userId);
+    addMessage(game, 'system', null, `Everyone has seen their word. ${first ? first.nickname : 'The first player'} goes first.`);
+};
 
 
 const requireMember = (game, userId) => {
@@ -158,7 +165,9 @@ const resetRound = (game) => {
     game.impostorId = null;
     game.turns = [];
     game.turnIndex = 0;
-    game.players.forEach((p) => { p.vote = null; });
+    game.cluesStarted = false;
+    game.cluePass = 1;
+    game.players.forEach((p) => { p.vote = null; p.ready = false; });
 };
 
 // What one player is allowed to see. Nobody learns the impostor or the word
@@ -199,15 +208,23 @@ const viewFor = (game, userId) => {
     if (isVirtual(game) && game.status !== 'lobby' && game.turns.length > 0) {
         const up = game.status === 'reveal' ? currentTurn(game) : null;
         turn = {
+            // false while players are still looking at their words
+            started: game.cluesStarted || game.status !== 'reveal',
+            pass: game.cluePass,
             currentUserId: up ? up.userId : null,
-            done: cluesDone(game),
-            order: game.turns.map((t, i) => ({
-                userId: t.userId,
-                nickname: nameOf(t.userId),
-                clue: t.clue,
-                skipped: t.skipped,
-                isCurrent: game.status === 'reveal' && i === game.turnIndex
-            }))
+            done: cluesDone(game) || game.status !== 'reveal',
+            order: game.turns.map((t, i) => {
+                const p = findPlayer(game, t.userId);
+                return {
+                    userId: t.userId,
+                    nickname: nameOf(t.userId),
+                    clue: t.clue,
+                    skipped: t.skipped,
+                    earlier: t.earlier,
+                    ready: p ? p.ready : false,
+                    isCurrent: !!up && i === game.turnIndex
+                };
+            })
         };
     }
 
@@ -388,7 +405,11 @@ const startRound = handle(async (req, res) => {
         // Virtual mode: deal a random turn order for typing clues.
         g.turns = isVirtual(g) ? shuffle(g.players).map((p) => ({ userId: p.userId })) : [];
         g.turnIndex = 0;
-        if (isVirtual(g)) addMessage(g, 'system', null, `Round ${g.round} started.`);
+        // Everyone gets to look at their word first: turns wait for Ready.
+        g.cluesStarted = false;
+        g.cluePass = 1;
+        g.players.forEach((p) => { p.ready = false; });
+        if (isVirtual(g)) addMessage(g, 'system', null, `Round ${g.round} started. Look at your word, then tap Ready.`);
     });
     res.json(viewFor(game, req.userId));
 });
@@ -407,13 +428,62 @@ const openVoting = handle(async (req, res) => {
     res.json(viewFor(game, req.userId));
 });
 
+// The virtual-mode actions below all need a round in its clue phase.
+const requireVirtualRound = (g) => {
+    requireStatus(g, 'reveal');
+    if (!isVirtual(g)) throw new HttpError(409, 'Clues are given out loud in this game.');
+};
+
+// POST /api/games/:code/ready   (any player, virtual mode) — "I've seen my word"
+// When the last player is ready, the first turn begins.
+const markReady = handle(async (req, res) => {
+    const game = await mutate(req.params.code, (g) => {
+        const me = requireMember(g, req.userId);
+        requireVirtualRound(g);
+        if (g.cluesStarted || me.ready) return; // nothing to do (a second tap is fine)
+        me.ready = true;
+        if (allReady(g)) beginClues(g);
+    });
+    res.json(viewFor(game, req.userId));
+});
+
+// POST /api/games/:code/clues/start   (host, virtual mode) — start turns without
+// waiting for everyone to tap Ready (for a player who stepped away)
+const startClues = handle(async (req, res) => {
+    const game = await mutate(req.params.code, (g) => {
+        requireHost(g, req.userId);
+        requireVirtualRound(g);
+        if (!g.cluesStarted) beginClues(g);
+    });
+    res.json(viewFor(game, req.userId));
+});
+
+// POST /api/games/:code/clues/again   (host, virtual mode) — after every turn,
+// one more pass of clues in the same order. Earlier clues stay visible.
+const anotherPass = handle(async (req, res) => {
+    const game = await mutate(req.params.code, (g) => {
+        requireHost(g, req.userId);
+        requireVirtualRound(g);
+        if (!cluesDone(g)) throw new HttpError(409, 'Wait until everyone has had a turn.');
+        g.turns.forEach((t) => {
+            t.earlier.push(t.clue); // null when they were skipped
+            t.clue = null;
+            t.skipped = false;
+        });
+        g.turnIndex = 0;
+        g.cluePass += 1;
+        const first = g.turns[0] && findPlayer(g, g.turns[0].userId);
+        addMessage(g, 'system', null, `Clue round ${g.cluePass}. ${first ? first.nickname : 'The first player'} goes first.`);
+    });
+    res.json(viewFor(game, req.userId));
+});
+
 // POST /api/games/:code/clue  { text }   (virtual mode, the player whose turn it is)
 const giveClue = handle(async (req, res) => {
     const text = cleanText(req.body.text, CLUE_MAX, 'clue');
     const game = await mutate(req.params.code, (g) => {
         requireMember(g, req.userId);
-        requireStatus(g, 'reveal');
-        if (!isVirtual(g)) throw new HttpError(409, 'Clues are given out loud in this game.');
+        requireVirtualRound(g);
         const turn = currentTurn(g);
         if (!turn || !sameId(turn.userId, req.userId)) throw new HttpError(409, "It's not your turn.");
         // Players who know the word can't just type it. The impostor is never
@@ -436,10 +506,9 @@ const giveClue = handle(async (req, res) => {
 const skipTurn = handle(async (req, res) => {
     const game = await mutate(req.params.code, (g) => {
         requireHost(g, req.userId);
-        requireStatus(g, 'reveal');
-        if (!isVirtual(g)) throw new HttpError(409, 'There are no turns to skip in this game.');
+        requireVirtualRound(g);
         const turn = currentTurn(g);
-        if (!turn) throw new HttpError(409, 'Everyone has already had a turn.');
+        if (!turn) throw new HttpError(409, g.cluesStarted ? 'Everyone has already had a turn.' : 'Turns start once everyone is ready.');
         if (req.body.userId && !sameId(turn.userId, req.body.userId)) {
             throw new HttpError(409, 'That player already had their turn.');
         }
@@ -510,6 +579,8 @@ const leaveGame = handle(async (req, res) => {
         const inRound = g.status === 'reveal' || g.status === 'voting';
         if (inRound && (g.players.length < MIN_PLAYERS || sameId(g.impostorId, req.userId))) {
             resetRound(g); // round can't continue: back to the lobby
+        } else if (g.status === 'reveal' && isVirtual(g) && !g.cluesStarted && allReady(g)) {
+            beginClues(g); // they were the last one we were waiting for
         } else if (g.status === 'voting' && allVoted(g)) {
             finishRound(g);
         }
@@ -525,5 +596,6 @@ const leaveGame = handle(async (req, res) => {
 
 module.exports = {
     listThemes, createGame, joinGame, getGame, setTheme, updateSettings,
-    startRound, openVoting, giveClue, skipTurn, sendChat, castVote, finishVoting, leaveGame
+    startRound, openVoting, markReady, startClues, anotherPass, giveClue, skipTurn, sendChat,
+    castVote, finishVoting, leaveGame
 };

@@ -325,16 +325,37 @@ describe('virtual mode', () => {
         order = res.body.turn.order.map((t) => t.userId);
         assert.equal(order.length, 3);
         assert.deepEqual([...order].sort(), [host.id, p1.id, p2.id].sort());
-        assert.equal(res.body.turn.currentUserId, order[0]);
         assert.equal(res.body.turn.done, false);
-        assert.ok(res.body.turn.order[0].isCurrent);
         assert.equal(res.body.messages.at(-1).kind, 'system');
+        // Nobody is up yet: everyone looks at their word first.
+        assert.equal(res.body.turn.started, false);
+        assert.equal(res.body.turn.currentUserId, null);
+        assert.equal(res.body.turn.order.some((t) => t.isCurrent), false);
 
         const views = await Promise.all([host, p1, p2].map(get));
         word = views.find((v) => !v.you.isImpostor).you.word;
         impostorId = views.find((v) => v.you.isImpostor).you.userId;
         // Nothing secret ends up in the chat.
         views.forEach((v) => v.messages.forEach((m) => assert.ok(!m.text.includes(word))));
+    });
+
+    test('turns start once everyone has seen their word and tapped Ready', async () => {
+        const first = byId(order[0]);
+        await request(app).post(`/api/games/${code}/clue`).set(as(first)).send({ text: 'Early' }).expect(409);
+        await request(app).post(`/api/games/${code}/skip`).set(as(host)).send({}).expect(409);
+        await request(app).post(`/api/games/${code}/ready`).set(as(p3)).expect(403); // not in the game
+
+        let res = await request(app).post(`/api/games/${code}/ready`).set(as(p1)).expect(200);
+        await request(app).post(`/api/games/${code}/ready`).set(as(p1)).expect(200); // a second tap is fine
+        res = await request(app).post(`/api/games/${code}/ready`).set(as(host)).expect(200);
+        assert.equal(res.body.turn.started, false);
+        assert.equal(res.body.turn.order.filter((t) => t.ready).length, 2);
+
+        res = await request(app).post(`/api/games/${code}/ready`).set(as(p2)).expect(200);
+        assert.equal(res.body.turn.started, true);
+        assert.equal(res.body.turn.currentUserId, order[0]);
+        assert.ok(res.body.turn.order[0].isCurrent);
+        assert.match(res.body.messages.at(-1).text, /goes first/);
     });
 
     test('only the player whose turn it is can give a clue', async () => {
@@ -382,7 +403,7 @@ describe('virtual mode', () => {
         await request(app).post(`/api/games/${code}/skip`).set(as(host)).send({ userId: order[1] }).expect(409);
     });
 
-    test('after the last clue the host opens the vote, and the clues stay visible', async () => {
+    test('after the last clue the host can ask for another pass of clues', async () => {
         const last = byId(order[2]);
         const res = await request(app).post(`/api/games/${code}/clue`).set(as(last))
             .send({ text: 'Stripes' }).expect(200);
@@ -390,9 +411,27 @@ describe('virtual mode', () => {
         assert.equal(res.body.turn.currentUserId, null);
         await request(app).post(`/api/games/${code}/skip`).set(as(host)).send({}).expect(409);
 
+        await request(app).post(`/api/games/${code}/clues/again`).set(as(p1)).expect(403);
+        const again = await request(app).post(`/api/games/${code}/clues/again`).set(as(host)).expect(200);
+        assert.equal(again.body.turn.pass, 2);
+        assert.equal(again.body.turn.done, false);
+        assert.equal(again.body.turn.currentUserId, order[0]); // same order as before
+        assert.deepEqual(again.body.turn.order.map((t) => t.earlier), [['Wild'], [null], ['Stripes']]);
+        assert.deepEqual(again.body.turn.order.map((t) => t.clue), [null, null, null]);
+        // Not again until this pass is over, and no vote yet either.
+        await request(app).post(`/api/games/${code}/clues/again`).set(as(host)).expect(409);
+        await request(app).post(`/api/games/${code}/voting`).set(as(host)).expect(409);
+
+        await request(app).post(`/api/games/${code}/clue`).set(as(byId(order[0]))).send({ text: 'Roar' }).expect(200);
+        await request(app).post(`/api/games/${code}/clue`).set(as(byId(order[1]))).send({ text: 'Pounce' }).expect(200);
+        await request(app).post(`/api/games/${code}/skip`).set(as(host)).send({ userId: order[2] }).expect(200);
+    });
+
+    test('then the host opens the vote, and every clue stays visible', async () => {
         const voting = await request(app).post(`/api/games/${code}/voting`).set(as(host)).expect(200);
         assert.equal(voting.body.status, 'voting');
-        assert.deepEqual(voting.body.turn.order.map((t) => t.clue), ['Wild', null, 'Stripes']);
+        assert.deepEqual(voting.body.turn.order.map((t) => t.earlier), [['Wild'], [null], ['Stripes']]);
+        assert.deepEqual(voting.body.turn.order.map((t) => t.clue), ['Roar', 'Pounce', null]);
         assert.equal(voting.body.turn.order.some((t) => t.isCurrent), false);
         await request(app).post(`/api/games/${code}/chat`).set(as(p2)).send({ text: 'sus' }).expect(200);
         await request(app).post(`/api/games/${code}/finish`).set(as(host)).expect(200);
@@ -403,6 +442,10 @@ describe('virtual mode', () => {
         const start = await request(app).post(`/api/games/${code}/start`).set(as(host)).expect(200);
         const turns = start.body.turn.order.map((t) => t.userId);
         assert.equal(turns.length, 4);
+        // The host doesn't wait for everyone to tap Ready this time.
+        await request(app).post(`/api/games/${code}/clues/start`).set(as(p1)).expect(403);
+        const started = await request(app).post(`/api/games/${code}/clues/start`).set(as(host)).expect(200);
+        assert.equal(started.body.turn.currentUserId, turns[0]);
 
         // Whoever is up first gives a clue, then whoever is up next leaves.
         await request(app).post(`/api/games/${code}/clue`).set(as(byId(turns[0]))).send({ text: 'hmm' });

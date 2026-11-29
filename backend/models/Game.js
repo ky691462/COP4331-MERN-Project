@@ -4,6 +4,8 @@ const playerSchema = new mongoose.Schema({
     userId: { type: mongoose.Schema.Types.ObjectId, ref: 'User', required: true },
     nickname: { type: String, required: true, trim: true, maxlength: 20 },
     score: { type: Number, default: 0 },
+    // Virtual mode: has this player looked at their word and tapped Ready?
+    ready: { type: Boolean, default: false },
     // Who this player voted for in the current round (null = not voted yet)
     vote: { type: mongoose.Schema.Types.ObjectId, default: null },
     joinedAt: { type: Date, default: Date.now }
@@ -26,8 +28,10 @@ const messageSchema = new mongoose.Schema({
 // Virtual mode: one player's turn to give a clue this round.
 const turnSchema = new mongoose.Schema({
     userId: { type: mongoose.Schema.Types.ObjectId, required: true },
-    clue: { type: String, default: null },   // what they typed
-    skipped: { type: Boolean, default: false } // the host skipped them
+    clue: { type: String, default: null },   // what they typed in the current pass
+    skipped: { type: Boolean, default: false }, // the host skipped them in the current pass
+    // Clues from earlier passes this round, oldest first (null = skipped that pass)
+    earlier: { type: [String], default: [] }
 }, { _id: false });
 
 const resultSchema = new mongoose.Schema({
@@ -65,6 +69,11 @@ const gameSchema = new mongoose.Schema({
     // (an index into turns; equal to turns.length once everyone is done).
     turns: { type: [turnSchema], default: [] },
     turnIndex: { type: Number, default: 0 },
+    // Virtual mode: turns begin only once everyone has seen their word and
+    // tapped Ready (or the host starts them). Then the host can ask for
+    // another pass of clues (cluePass counts them) before opening the vote.
+    cluesStarted: { type: Boolean, default: false },
+    cluePass: { type: Number, default: 1 },
     // Virtual mode chat, oldest first. Only the latest MAX_MESSAGES are kept.
     messages: { type: [messageSchema], default: [] },
     messageSeq: { type: Number, default: 0 },

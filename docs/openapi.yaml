@@ -86,7 +86,9 @@ components:
           nullable: true
           description: Virtual mode only, from the start of a round to its results. The random clue order and each clue.
           properties:
-            currentUserId: { type: string, nullable: true, description: Whose turn it is (null once everyone is done or after the clue phase) }
+            started: { type: boolean, description: False while players are still looking at their words (turns wait for everyone's Ready) }
+            pass: { type: integer, example: 1, description: Which pass of clues this is (the host can ask for another) }
+            currentUserId: { type: string, nullable: true, description: Whose turn it is (null before turns start, once everyone is done, or after the clue phase) }
             done: { type: boolean, description: Everyone has given a clue or been skipped }
             order:
               type: array
@@ -95,7 +97,9 @@ components:
                 properties:
                   userId: { type: string }
                   nickname: { type: string, example: Ben }
-                  clue: { type: string, nullable: true, example: Stripes }
+                  clue: { type: string, nullable: true, example: Stripes, description: Clue in the current pass }
+                  earlier: { type: array, items: { type: string, nullable: true }, description: Clues from earlier passes, oldest first (null = skipped) }
+                  ready: { type: boolean, description: Has tapped Ready after seeing their word }
                   skipped: { type: boolean }
                   isCurrent: { type: boolean }
         messages:
@@ -410,6 +414,36 @@ paths:
       parameters: [{ $ref: '#/components/parameters/code' }]
       responses:
         '200': { $ref: '#/components/responses/Game' }
+        '409': { $ref: '#/components/responses/Error' }
+  /games/{code}/ready:
+    post:
+      tags: [Games]
+      summary: I've seen my word (virtual mode). Turns start when every player is ready.
+      security: [{ bearerAuth: [] }]
+      parameters: [{ $ref: '#/components/parameters/code' }]
+      responses:
+        '200': { $ref: '#/components/responses/Game' }
+        '403': { $ref: '#/components/responses/Error' }
+        '409': { $ref: '#/components/responses/Error' }
+  /games/{code}/clues/start:
+    post:
+      tags: [Games]
+      summary: Start the clue turns without waiting for everyone to be ready (host, virtual mode)
+      security: [{ bearerAuth: [] }]
+      parameters: [{ $ref: '#/components/parameters/code' }]
+      responses:
+        '200': { $ref: '#/components/responses/Game' }
+        '403': { $ref: '#/components/responses/Error' }
+        '409': { $ref: '#/components/responses/Error' }
+  /games/{code}/clues/again:
+    post:
+      tags: [Games]
+      summary: Another pass of clues in the same order, after everyone has had a turn (host, virtual mode)
+      security: [{ bearerAuth: [] }]
+      parameters: [{ $ref: '#/components/parameters/code' }]
+      responses:
+        '200': { $ref: '#/components/responses/Game' }
+        '403': { $ref: '#/components/responses/Error' }
         '409': { $ref: '#/components/responses/Error' }
   /games/{code}/clue:
     post:
