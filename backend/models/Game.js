@@ -9,9 +9,10 @@ const playerSchema = new mongoose.Schema({
     joinedAt: { type: Date, default: Date.now }
 }, { _id: false });
 
-// One line in the game's chat (virtual mode). "clue" = a player's turn clue,
-// "chat" = free discussion, "system" = a note from the game (round started,
-// someone was skipped...). `seq` counts up so the screens can tell new lines apart.
+// One line in the game's chat (virtual mode). "chat" = free discussion,
+// "system" = a note from the game (round started, someone left...). Clues are
+// kept in `turns`, not the chat ("clue" stays allowed for games saved before).
+// `seq` counts up so the screens can tell new lines apart.
 const messageSchema = new mongoose.Schema({
     seq: { type: Number, required: true },
     kind: { type: String, enum: ['clue', 'chat', 'system'], required: true },

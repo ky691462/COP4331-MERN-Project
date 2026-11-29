@@ -354,15 +354,17 @@ describe('virtual mode', () => {
         await request(app).post(`/api/games/${code}/voting`).set(as(host)).expect(409);
     });
 
-    test('a clue moves the turn on and shows up in the chat', async () => {
+    test('a clue goes in the clue list (not the chat) and moves the turn on', async () => {
         const first = byId(order[0]);
         const res = await request(app).post(`/api/games/${code}/clue`).set(as(first))
             .send({ text: 'Wild' }).expect(200);
         assert.equal(res.body.turn.order[0].clue, 'Wild');
         assert.equal(res.body.turn.currentUserId, order[1]);
-        const clue = res.body.messages.find((m) => m.kind === 'clue');
-        assert.equal(clue.text, 'Wild');
-        assert.equal(clue.userId, first.id);
+        // Everyone sees the clue in the clue list...
+        const other = await get(byId(order[2]));
+        assert.equal(other.turn.order[0].clue, 'Wild');
+        // ...and the chat stays free for discussion.
+        assert.ok(!res.body.messages.some((m) => m.kind === 'clue' || m.text.includes('Wild')));
         // seq numbers only go up
         const seqs = res.body.messages.map((m) => m.seq);
         assert.deepEqual(seqs, [...seqs].sort((a, b) => a - b));

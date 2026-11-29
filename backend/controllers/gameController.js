@@ -83,12 +83,6 @@ const addMessage = (game, kind, player, text) => {
 const currentTurn = (game) => game.turns[game.turnIndex] || null;
 const cluesDone = (game) => game.turnIndex >= game.turns.length;
 
-const nextTurnNote = (game) => {
-    const turn = currentTurn(game);
-    if (!turn) return 'Everyone has given a clue. Discuss, then the host opens the vote.';
-    const p = findPlayer(game, turn.userId);
-    return `${p ? p.nickname : 'Someone'}'s turn.`;
-};
 
 const requireMember = (game, userId) => {
     const player = findPlayer(game, userId);
@@ -359,7 +353,7 @@ const updateSettings = handle(async (req, res) => {
         if (hints !== undefined) g.hintsEnabled = hints;
         if (mode !== undefined && mode !== g.mode) {
             g.mode = mode;
-            if (mode === 'virtual') addMessage(g, 'system', null, 'The host switched to virtual mode. Chat is open.');
+            if (mode === 'virtual') addMessage(g, 'system', null, 'The host switched to virtual mode.');
         }
     });
     res.json(viewFor(game, req.userId));
@@ -394,7 +388,7 @@ const startRound = handle(async (req, res) => {
         // Virtual mode: deal a random turn order for typing clues.
         g.turns = isVirtual(g) ? shuffle(g.players).map((p) => ({ userId: p.userId })) : [];
         g.turnIndex = 0;
-        if (isVirtual(g)) addMessage(g, 'system', null, `Round ${g.round} started. ${nextTurnNote(g)}`);
+        if (isVirtual(g)) addMessage(g, 'system', null, `Round ${g.round} started.`);
     });
     res.json(viewFor(game, req.userId));
 });
@@ -417,7 +411,7 @@ const openVoting = handle(async (req, res) => {
 const giveClue = handle(async (req, res) => {
     const text = cleanText(req.body.text, CLUE_MAX, 'clue');
     const game = await mutate(req.params.code, (g) => {
-        const me = requireMember(g, req.userId);
+        requireMember(g, req.userId);
         requireStatus(g, 'reveal');
         if (!isVirtual(g)) throw new HttpError(409, 'Clues are given out loud in this game.');
         const turn = currentTurn(g);
@@ -428,10 +422,10 @@ const giveClue = handle(async (req, res) => {
         if (!isImpostor && text.toLowerCase().includes(g.word.toLowerCase())) {
             throw new HttpError(400, "Your clue can't contain the secret word.");
         }
+        // The clue goes in this round's clue list (game.turns), not the chat,
+        // so the chat stays free for discussion.
         turn.clue = text;
         g.turnIndex += 1;
-        addMessage(g, 'clue', me, text);
-        addMessage(g, 'system', null, nextTurnNote(g));
     });
     res.json(viewFor(game, req.userId));
 });
@@ -451,8 +445,6 @@ const skipTurn = handle(async (req, res) => {
         }
         turn.skipped = true;
         g.turnIndex += 1;
-        const p = findPlayer(g, turn.userId);
-        addMessage(g, 'system', null, `${p ? p.nickname : 'A player'} was skipped. ${nextTurnNote(g)}`);
     });
     res.json(viewFor(game, req.userId));
 });
@@ -522,12 +514,10 @@ const leaveGame = handle(async (req, res) => {
             finishRound(g);
         }
 
-        // Virtual mode: tell the chat. If it was their turn, say who's up now.
+        // Virtual mode: tell the chat.
         if (isVirtual(g)) {
-            let note = `${me.nickname} left the game.`;
-            if (inRound && g.status === 'lobby') note += ' The round was stopped.';
-            else if (g.status === 'reveal' && at === g.turnIndex) note += ` ${nextTurnNote(g)}`;
-            addMessage(g, 'system', null, note);
+            const stopped = inRound && g.status === 'lobby' ? ' The round was stopped.' : '';
+            addMessage(g, 'system', null, `${me.nickname} left the game.${stopped}`);
         }
     });
     res.json({ message: game ? 'You left the game.' : 'You left, and the empty game was closed.' });

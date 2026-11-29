@@ -100,12 +100,12 @@ components:
                   isCurrent: { type: boolean }
         messages:
           type: array
-          description: The chat (empty unless the game is in virtual mode). The latest 100 lines, oldest first.
+          description: The free chat (empty unless the game is in virtual mode). The latest 100 lines, oldest first. Clues are not in the chat; they are in turn.order.
           items:
             type: object
             properties:
               seq: { type: integer, example: 12, description: Counts up, one per line }
-              kind: { type: string, enum: [clue, chat, system] }
+              kind: { type: string, enum: [chat, system], description: 'chat = a player''s message, system = a game note' }
               userId: { type: string, nullable: true }
               nickname: { type: string, nullable: true }
               text: { type: string, example: Stripes }
@@ -415,7 +415,7 @@ paths:
     post:
       tags: [Games]
       summary: Type your clue (virtual mode, only on your turn)
-      description: The clue goes into the chat and the turn passes to the next player. A player who knows the word can't use it in their clue.
+      description: The clue is saved in this round's clue list (turn.order) for everyone to see, and the turn passes to the next player. A player who knows the word can't use it in their clue.
       security: [{ bearerAuth: [] }]
       parameters: [{ $ref: '#/components/parameters/code' }]
       requestBody:
