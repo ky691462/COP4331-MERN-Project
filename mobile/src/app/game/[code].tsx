@@ -7,11 +7,12 @@ import { ConfirmSheet, HintToggle, ThemePicker, TopBar } from '@/components/part
 import { ChatDrawer, ClueModal, ModeToggle, TurnBanner, TurnList } from '@/components/virtual';
 import {
   ApiError, castVote, finishVoting, getThemes, leaveGame, openVoting, sendChat, sendClue, setGameSettings, setGameTheme,
-  skipTurn, startRound, WEB_URL,
+  skipTurn, startRound, WEB_URL, markReady, startClues, anotherPass,
   type GameMode, type GameState, type Theme,
 } from '@/lib/api';
 import { useApp, useHolidaySkin } from '@/lib/app-context';
 import { useGame } from '@/lib/useGame';
+import { allClues } from '@/lib/clues';
 
 // One screen for the whole game; what it shows follows game.status:
 // lobby -> reveal (see your word, give clues) -> voting -> results -> next round.
@@ -100,7 +101,7 @@ export default function GameScreen() {
       // Virtual: the vote opens only once everyone has given a clue (or was skipped).
       const cluesDone = !game.turn || game.turn.done;
       main = {
-        label: cluesDone ? 'Everyone’s given a clue: vote' : 'Waiting for clues…',
+        label: !cluesDone ? 'Waiting for clues…' : game.turn ? 'Ready to vote' : 'Everyone’s given a clue: vote',
         onPress: () => act(() => openVoting(game.code)), disabled: !cluesDone,
       };
     } else if (game.status === 'voting' && voted < game.players.length) {
@@ -141,7 +142,10 @@ export default function GameScreen() {
         <Reveal game={game} hostName={hostName} busy={busy}
           error={error && error.at === 'reveal' ? error.msg : null}
           onClue={(text) => act(() => sendClue(game.code, text))}
-          onSkip={(id) => act(() => skipTurn(game.code, id))} />
+          onSkip={(id) => act(() => skipTurn(game.code, id))}
+          onReady={() => act(() => markReady(game.code))}
+          onStartClues={() => act(() => startClues(game.code))}
+          onAgain={() => act(() => anotherPass(game.code))} />
       )}
       {game.status === 'voting' && (
         <Voting game={game} busy={busy} onVote={(id) => act(() => castVote(game.code, id))} />
@@ -222,12 +226,15 @@ function Lobby({ game, themes, busy, hostName, onTheme, onHints, onMode }: {
 
 // ---------- Reveal ----------
 // In person: clues are said out loud. Virtual: players type them in turn.
-function Reveal({ game, hostName, busy, error, onClue, onSkip }: {
+function Reveal({ game, hostName, busy, error, onClue, onSkip, onReady, onStartClues, onAgain }: {
   game: GameState; hostName: string; busy: boolean; error: string | null;
   onClue: (text: string) => Promise<boolean>; onSkip: (userId: string) => void;
+  onReady: () => void; onStartClues: () => void; onAgain: () => void;
 }) {
   const { colors } = useApp();
   const [shown, setShown] = useState(false); // hidden so neighbors can't peek
+  // Virtual: you can tap Ready only after you've looked at your card once.
+  const [seen, setSeen] = useState(false);
   const { isImpostor, word } = game.you;
   const impostorCard = shown && isImpostor;
   const virtual = game.settings.mode === 'virtual' && game.turn !== null;
@@ -248,13 +255,14 @@ function Reveal({ game, hostName, busy, error, onClue, onSkip }: {
 
       {virtual && (
         <>
-          <TurnBanner game={game} onOpenClue={() => setHiddenFor(null)} />
+          <TurnBanner game={game} seen={seen} busy={busy} onReady={onReady} onStartClues={onStartClues}
+            onOpenClue={() => setHiddenFor(null)} />
           <ClueModal game={game} open={clueOpen} busy={busy} error={clueOpen ? error : null}
             onClose={() => setHiddenFor(game.round)} onClue={onClue} />
         </>
       )}
 
-      <Pressable onPress={() => setShown(!shown)} accessibilityRole="button"
+      <Pressable onPress={() => { setShown(!shown); setSeen(true); }} accessibilityRole="button"
         accessibilityLabel={shown ? 'Hide your word' : 'Show your word'} accessibilityState={{ selected: shown }}
         style={{ alignSelf: 'center', width: '82%', maxWidth: 320, marginBottom: 26 }}>
         <Lifted radius={22} lift={8} bg={impostorCard ? colors.odd : colors.paper}
@@ -291,7 +299,10 @@ function Reveal({ game, hostName, busy, error, onClue, onSkip }: {
       </Pressable>
 
       <Panel>
-        <H2>{virtual ? `Round ${game.round} clues` : `Round ${game.round}`}</H2>
+        <H2>
+          {virtual ? `Round ${game.round} clues` : `Round ${game.round}`}
+          {virtual && game.turn!.pass > 1 ? <T weight="bold" size={16} color={colors.muted}>  clue round {game.turn!.pass}</T> : null}
+        </H2>
         {virtual ? (
           <>
             <TurnList turn={game.turn!} youId={game.you.userId} />
@@ -299,6 +310,12 @@ function Reveal({ game, hostName, busy, error, onClue, onSkip }: {
             {game.you.isHost && up && !myTurn && (
               <View style={{ alignSelf: 'flex-start' }}>
                 <Btn kind="secondary" label={`Skip ${up.nickname}`} disabled={busy} onPress={() => onSkip(up.userId)} />
+              </View>
+            )}
+            {/* After every turn the host can ask for one more pass of clues. */}
+            {game.you.isHost && game.turn!.done && (
+              <View style={{ alignSelf: 'flex-start' }}>
+                <Btn kind="secondary" label="Another round of clues" disabled={busy} onPress={onAgain} />
               </View>
             )}
           </>
@@ -346,7 +363,7 @@ function Voting({ game, busy, onVote }: {
                   <T weight="heavy" size={19} color={mine ? colors.paper : colors.ink}>{p.nickname}</T>
                   {t && (
                     <T weight="heavy" size={16} color={mine ? colors.paper : colors.ink}>
-                      {t.clue ? `“${t.clue}”` : t.skipped ? 'Skipped' : 'No clue'}
+                      {allClues(t).join(' · ') || 'No clue'}
                     </T>
                   )}
                   <T weight="bold" size={13} color={mine ? colors.paper : colors.muted}>{mine ? 'Your vote' : 'Vote'}</T>
