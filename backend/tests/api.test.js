@@ -72,6 +72,49 @@ describe('auth and email verification', () => {
         await request(app).post('/api/login').send({ email, password: PASSWORD }).expect(200);
     });
 
+    test('the API answers at the root (health check)', async () => {
+        const res = await request(app).get('/').expect(200);
+        assert.match(res.body.message, /running/);
+    });
+
+    test('a wrong login gets the same generic failure for a bad password or an unknown email', async () => {
+        await request(app).post('/api/login').send({ email: 'new@example.com' }).expect(400);
+        const badPassword = await request(app).post('/api/login')
+            .send({ email: 'new@example.com', password: 'Wrong#999' }).expect(401);
+        const noAccount = await request(app).post('/api/login')
+            .send({ email: 'nobody@example.com', password: PASSWORD }).expect(401);
+        assert.equal(badPassword.body.message, noAccount.body.message);
+        assert.equal(badPassword.body.token, undefined);
+    });
+
+    test('resend verification: new link works, old link stops, same answer for anyone', async () => {
+        const email = 'late@example.com';
+        await request(app).post('/api/register')
+            .send({ firstName: 'Late', lastName: 'User', email, password: PASSWORD }).expect(201);
+        const oldToken = tokenFromLastEmail(email, '/verify');
+
+        await request(app).post('/api/resend-verification').send({}).expect(400);
+        const res = await request(app).post('/api/resend-verification').send({ email: 'LATE@example.com' }).expect(200);
+        const newToken = tokenFromLastEmail(email, '/verify');
+        assert.notEqual(newToken, oldToken);
+
+        // Unknown email gets the same reply and no email, so nobody can probe for accounts
+        const before = sent.length;
+        const unknown = await request(app).post('/api/resend-verification')
+            .send({ email: 'ghost@example.com' }).expect(200);
+        assert.equal(unknown.body.message, res.body.message);
+        assert.equal(sent.length, before);
+
+        await request(app).post('/api/verify-email').send({ token: oldToken }).expect(400);
+        await request(app).post('/api/verify-email').send({ token: newToken }).expect(200);
+        await request(app).post('/api/login').send({ email, password: PASSWORD }).expect(200);
+
+        // Already verified: still 200, but no new email is sent
+        const count = sent.length;
+        await request(app).post('/api/resend-verification').send({ email }).expect(200);
+        assert.equal(sent.length, count);
+    });
+
     test('duplicate email is rejected', async () => {
         await request(app).post('/api/register')
             .send({ firstName: 'New', lastName: 'User', email: 'NEW@example.com', password: PASSWORD })
