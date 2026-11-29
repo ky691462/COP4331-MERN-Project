@@ -1,28 +1,70 @@
-import type { ReactNode } from 'react';
-import { Pressable, View } from 'react-native';
+import { useState, type ReactNode } from 'react';
+import { Modal, Pressable, View } from 'react-native';
 import { useApp } from '@/lib/app-context';
 import type { Theme } from '@/lib/api';
 import { PASSWORD_RULES } from '@/lib/password';
 import { Btn, Lifted, Panel, T, Wordmark } from './ui';
 
-// Top bar for logged-in screens: logo, light/dark toggle, extra actions, log out.
+// Top bar for logged-in screens, same as the website on a phone: one slim row
+// with the logo, any extra actions (e.g. Leave game) and a Menu button.
+// The menu opens underneath with your name, the light/dark toggle and Log out.
 export function TopBar({ actions }: { actions?: ReactNode }) {
   const { mode, toggleMode, signOut, user, colors } = useApp();
+  const [menuOpen, setMenuOpen] = useState(false);
   return (
-    <View style={{ marginBottom: 32, gap: 16 }}>
-      <Wordmark size={17} />
-      <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: 8, alignItems: 'center' }}>
-        {user && (
-          <T color={colors.onStage} style={{ marginRight: 6 }}>
-            Logged in as <T weight="bold" color={colors.onStage}>{user.firstName} {user.lastName}</T>
-          </T>
-        )}
-        <Btn kind="ghost" label={mode === 'dark' ? '☀ Light' : '☾ Dark'}
-          accessibilityLabel={`Switch to ${mode === 'dark' ? 'light' : 'dark'} mode`} onPress={toggleMode} />
-        {actions}
-        <Btn kind="ghost" label="Log out" onPress={() => signOut()} />
+    <View style={{ marginBottom: 20 }}>
+      <View style={{ flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', gap: 8 }}>
+        <Wordmark size={12} />
+        <View style={{ flexDirection: 'row', alignItems: 'center', gap: 8 }}>
+          {actions}
+          <Btn kind="ghost" small label={menuOpen ? '✕' : '☰'} accessibilityLabel="Menu"
+            onPress={() => setMenuOpen(!menuOpen)} style={{ minWidth: 42, alignItems: 'center' }} />
+        </View>
       </View>
+      {menuOpen && (
+        <View style={{ marginTop: 10, paddingTop: 10, borderTopWidth: 2, borderTopColor: colors.onStageSoft,
+          flexDirection: 'row', flexWrap: 'wrap', alignItems: 'center', justifyContent: 'space-between', gap: 10 }}>
+          {user && (
+            <T size={15} color={colors.onStage}>
+              Logged in as <T weight="bold" size={15} color={colors.onStage}>{user.firstName} {user.lastName}</T>
+            </T>
+          )}
+          <View style={{ flexDirection: 'row', gap: 8 }}>
+            <Btn kind="ghost" small label={mode === 'dark' ? '☀ Light' : '☾ Dark'}
+              accessibilityLabel={`Switch to ${mode === 'dark' ? 'light' : 'dark'} mode`} onPress={toggleMode} />
+            <Btn kind="ghost" small label="Log out" onPress={() => signOut()} />
+          </View>
+        </View>
+      )}
     </View>
+  );
+}
+
+// A yes/no question in a pop-up card over the dimmed game table, e.g. "Leave this game?".
+// Same look as the website's confirm: a game-piece card with Cancel and the action side by side.
+// Android's back button counts as Cancel.
+export function ConfirmSheet({ open, title, body, confirmLabel, cancelLabel = 'Cancel', onConfirm, onCancel }: {
+  open: boolean; title: string; body: string; confirmLabel: string; cancelLabel?: string;
+  onConfirm: () => void; onCancel: () => void;
+}) {
+  const { colors } = useApp();
+  return (
+    <Modal visible={open} transparent animationType="fade" onRequestClose={onCancel}>
+      <Pressable onPress={onCancel} accessibilityLabel={cancelLabel}
+        style={{ flex: 1, backgroundColor: 'rgba(4,3,26,0.6)', justifyContent: 'center', padding: 16 }}>
+        {/* Taps on the card itself must not close it, so it catches its own touches. */}
+        <Pressable onPress={() => {}} accessible={false} style={{ width: '100%', maxWidth: 420, alignSelf: 'center' }}>
+          <Lifted radius={20} lift={8} innerStyle={{ padding: 22 }}>
+            <T weight="heavy" size={22} accessibilityRole="header" style={{ lineHeight: 26, marginBottom: 10 }}>{title}</T>
+            <T color={colors.muted} style={{ marginBottom: 20 }}>{body}</T>
+            <View style={{ flexDirection: 'row', gap: 12 }}>
+              <Btn kind="secondary" label={cancelLabel} onPress={onCancel} style={{ flex: 1 }} />
+              <Btn label={confirmLabel} onPress={onConfirm} style={{ flex: 1 }} />
+            </View>
+          </Lifted>
+        </Pressable>
+      </Pressable>
+    </Modal>
   );
 }
 

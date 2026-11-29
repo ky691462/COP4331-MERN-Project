@@ -485,3 +485,64 @@ body { transition: background-color 300ms ease; }
 /* Top bar buttons never break mid-label; the bar wraps instead on small phones. */
 .btn-ghost { white-space: nowrap; }
 .topbar-user { flex-wrap: wrap; }
+
+/* ==========================================================================
+   Phone polish: slim top bar, pinned main button, leave-game confirm
+   ========================================================================== */
+
+/* Slim top bar (phones): one row with the logo, Leave game and a Menu button.
+   Menu opens the name, light/dark switch and Log out underneath. */
+.topbar-slim { display: block; padding: 0.6rem 16px; }
+.topbar-row { display: flex; align-items: center; justify-content: space-between; gap: 0.6rem; }
+.topbar-slim .wordmark-sm { font-size: 0.85rem; gap: 0.28em; }
+.topbar-slim .topbar-user { flex-wrap: nowrap; gap: 0.5rem; }
+.topbar-slim .btn-ghost { padding: 0.4rem 0.7rem; font-size: 0.9rem; }
+.topbar-menu-btn { min-width: 2.6rem; font-size: 1.05rem; line-height: 1; }
+.topbar-menu {
+  margin-top: 0.6rem; padding-top: 0.6rem;
+  border-top: 2px solid var(--on-stage-soft);
+  display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 0.6rem;
+  color: var(--on-stage); font-size: 0.95rem;
+}
+.topbar-menu-buttons { display: flex; gap: 0.5rem; }
+
+/* Pinned main button. On a computer the bar is invisible and the button
+   stays inside its panel. On a phone it is fixed to the bottom of the screen
+   on a strip of the game table, above the iPhone home bar. */
+.panel-join > .action-bar > .btn { margin-top: 0.5rem; }
+.reveal-side .action-bar > .btn { margin-top: 1rem; }
+@media (max-width: 600px) {
+  .action-bar {
+    position: fixed; left: 0; right: 0; bottom: 0; z-index: 5;
+    padding: 0.75rem 16px calc(0.75rem + env(safe-area-inset-bottom));
+    background: var(--stage);
+    border-top: 2px solid var(--line);
+    transition: background-color 300ms ease;
+  }
+  .game .action-bar > .btn { width: 100%; max-width: 560px; margin: 0 auto; display: flex; }
+  /* Room at the bottom of the page so the pinned bar never hides the last thing. */
+  .game { padding-bottom: 7rem; }
+
+  /* Tighter headings and spacing so more of the game fits on screen. */
+  .home { padding-top: 0.75rem; }
+  .home > h1 { font-size: 1.9rem; margin-bottom: 0.4rem; }
+  .lede { font-size: 1.05rem; }
+  .grid, .reveal { margin-top: 1.25rem; gap: 1.25rem; }
+  .game-meta { margin-bottom: 0.9rem; }
+  .vote-grid { margin-top: 1.25rem; }
+}
+
+/* Leave-game confirm: a game-piece card over a dimmed table. */
+.confirm {
+  padding: 0; border: 0; background: transparent; color: var(--ink);
+  width: min(26rem, calc(100% - 32px)); max-width: none; overflow: visible;
+}
+.confirm::backdrop { background: rgba(4, 3, 26, 0.6); }
+.confirm-card {
+  background: var(--paper); color: var(--ink);
+  border: 2px solid var(--line); border-radius: 20px; box-shadow: var(--lift-big);
+  padding: 1.5rem;
+}
+.confirm-card p { color: var(--muted); }
+.confirm-buttons { display: flex; gap: 0.75rem; margin-top: 1.25rem; }
+.confirm-buttons .btn { flex: 1; }

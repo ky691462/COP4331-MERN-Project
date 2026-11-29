@@ -3,7 +3,7 @@ import { Pressable, Share, View } from 'react-native';
 import { Redirect, router, useLocalSearchParams } from 'expo-router';
 import QRCode from 'react-native-qrcode-svg';
 import { Alert, Btn, Chip, CodeTiles, H1, H2, Lifted, Panel, Screen, T, Tag } from '@/components/ui';
-import { HintToggle, ThemePicker, TopBar } from '@/components/parts';
+import { ConfirmSheet, HintToggle, ThemePicker, TopBar } from '@/components/parts';
 import {
   ApiError, castVote, finishVoting, getThemes, leaveGame, openVoting, setGameSettings, setGameTheme, startRound, WEB_URL,
   type GameState, type Theme,
@@ -23,6 +23,7 @@ export default function GameScreen() {
   const [error, setError] = useState<{ msg: string; at: GameState['status'] } | null>(null);
   const [busy, setBusy] = useState(false);
   const [themes, setThemes] = useState<Theme[]>([]);
+  const [confirmLeave, setConfirmLeave] = useState(false);
   useHolidaySkin(game?.theme.id);
 
   useEffect(() => {
@@ -56,11 +57,13 @@ export default function GameScreen() {
   }
 
   async function doLeave() {
+    setConfirmLeave(false);
     try { await leaveGame(String(code)); } catch { /* leaving anyway */ }
     router.replace('/home');
   }
 
-  const top = <TopBar actions={<Btn kind="ghost" label="Leave game" onPress={doLeave} />} />;
+  // Leave game asks first, so a stray tap doesn't drop you out of the room.
+  const top = <TopBar actions={<Btn kind="ghost" small label="Leave game" onPress={() => setConfirmLeave(true)} />} />;
 
   if (gone) {
     return (
@@ -79,8 +82,31 @@ export default function GameScreen() {
   const host = game.players.find((p) => p.isHost);
   const hostName = game.you.isHost ? 'you' : host?.nickname ?? 'the host';
 
+  // The host's main button for each step, pinned to the bottom of the screen.
+  // Players who aren't the host have nothing to press, so they get no bar.
+  const voted = game.players.filter((p) => p.hasVoted).length;
+  let main: { label: string; onPress: () => void; disabled?: boolean; kind?: 'secondary' } | null = null;
+  if (game.you.isHost) {
+    if (game.status === 'lobby') {
+      main = { label: busy ? 'Dealing…' : 'Start game', onPress: () => act(() => startRound(game.code)), disabled: !game.canStart };
+    } else if (game.status === 'reveal') {
+      main = { label: 'Everyone’s given a clue: vote', onPress: () => act(() => openVoting(game.code)) };
+    } else if (game.status === 'voting' && voted < game.players.length) {
+      main = { label: 'End the vote now', kind: 'secondary', onPress: () => act(() => finishVoting(game.code)) };
+    } else if (game.status === 'results') {
+      main = { label: busy ? 'Dealing…' : 'Play another round', onPress: () => act(() => startRound(game.code)), disabled: !game.canStart };
+    }
+  }
+  const bottom = main && <Btn label={main.label} kind={main.kind} busy={busy} disabled={main.disabled} onPress={main.onPress} />;
+
   return (
-    <Screen top={top}>
+    <Screen top={top} bottom={bottom}>
+      <ConfirmSheet open={confirmLeave} title="Leave this game?"
+        body={game.you.isHost
+          ? 'You’ll be taken out of the room, and hosting passes to the next player.'
+          : 'You’ll be taken out of the room. You can join again with the code between rounds.'}
+        confirmLabel="Leave game" cancelLabel="Stay"
+        onConfirm={doLeave} onCancel={() => setConfirmLeave(false)} />
       <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: 8, marginBottom: 16 }}>
         <Chip solid><T weight="heavy" size={15}>{game.theme.emoji} {game.theme.name}</T></Chip>
         <Chip><T weight="semibold" size={15} color={colors.onStage}>Room <T weight="heavy" size={15} color={colors.onStage}>{game.code}</T></T></Chip>
@@ -93,31 +119,27 @@ export default function GameScreen() {
       {game.status === 'lobby' && (
         <Lobby game={game} themes={themes} busy={busy} hostName={hostName}
           onTheme={(t) => act(() => setGameTheme(game.code, t))}
-          onHints={(on) => act(() => setGameSettings(game.code, { hints: on }))}
-          onStart={() => act(() => startRound(game.code))} />
+          onHints={(on) => act(() => setGameSettings(game.code, { hints: on }))} />
       )}
       {game.status === 'reveal' && (
-        <Reveal game={game} busy={busy} hostName={hostName} onVote={() => act(() => openVoting(game.code))} />
+        <Reveal game={game} hostName={hostName} />
       )}
       {game.status === 'voting' && (
-        <Voting game={game} busy={busy}
-          onVote={(id) => act(() => castVote(game.code, id))}
-          onFinish={() => act(() => finishVoting(game.code))} />
+        <Voting game={game} busy={busy} onVote={(id) => act(() => castVote(game.code, id))} />
       )}
       {game.status === 'results' && (
         <Results game={game} themes={themes} busy={busy} hostName={hostName}
           onTheme={(t) => act(() => setGameTheme(game.code, t))}
-          onHints={(on) => act(() => setGameSettings(game.code, { hints: on }))}
-          onNext={() => act(() => startRound(game.code))} />
+          onHints={(on) => act(() => setGameSettings(game.code, { hints: on }))} />
       )}
     </Screen>
   );
 }
 
 // ---------- Lobby ----------
-function Lobby({ game, themes, busy, hostName, onTheme, onHints, onStart }: {
+function Lobby({ game, themes, busy, hostName, onTheme, onHints }: {
   game: GameState; themes: Theme[]; busy: boolean; hostName: string;
-  onTheme: (id: string) => void; onHints: (on: boolean) => void; onStart: () => void;
+  onTheme: (id: string) => void; onHints: (on: boolean) => void;
 }) {
   const { colors } = useApp();
   const missing = Math.max(0, game.minPlayers - game.players.length);
@@ -157,9 +179,8 @@ function Lobby({ game, themes, busy, hostName, onTheme, onHints, onStart }: {
               </View>
             )}
             <HintToggle on={game.settings.hints} onChange={onHints} disabled={busy} />
-            <Btn label={busy ? 'Dealing…' : 'Start game'} busy={busy} onPress={onStart} disabled={!game.canStart} />
             {missing > 0 && (
-              <T size={15} color={colors.muted} style={{ marginTop: 12 }}>
+              <T size={15} color={colors.muted}>
                 Need {missing} more {missing === 1 ? 'player' : 'players'} to start (minimum {game.minPlayers}).
               </T>
             )}
@@ -176,9 +197,7 @@ function Lobby({ game, themes, busy, hostName, onTheme, onHints, onStart }: {
 }
 
 // ---------- Reveal ----------
-function Reveal({ game, busy, hostName, onVote }: {
-  game: GameState; busy: boolean; hostName: string; onVote: () => void;
-}) {
+function Reveal({ game, hostName }: { game: GameState; hostName: string }) {
   const { colors } = useApp();
   const [shown, setShown] = useState(false); // hidden so neighbors can't peek
   const { isImpostor, word } = game.you;
@@ -230,19 +249,19 @@ function Reveal({ game, busy, hostName, onVote }: {
       <Panel>
         <H2>Round {game.round}</H2>
         <PlayerList game={game} />
-        {game.you.isHost ? (
-          <Btn label="Everyone’s given a clue: vote" busy={busy} onPress={onVote} style={{ marginTop: 16 }} />
-        ) : (
-          <T size={15} color={colors.muted} style={{ marginTop: 12 }}>When everyone has given a clue, {hostName} opens the vote.</T>
-        )}
+        <T size={15} color={colors.muted} style={{ marginTop: 12 }}>
+          {game.you.isHost
+            ? 'When everyone has given a clue, open the vote with the button below.'
+            : `When everyone has given a clue, ${hostName} opens the vote.`}
+        </T>
       </Panel>
     </>
   );
 }
 
 // ---------- Voting ----------
-function Voting({ game, busy, onVote, onFinish }: {
-  game: GameState; busy: boolean; onVote: (id: string) => void; onFinish: () => void;
+function Voting({ game, busy, onVote }: {
+  game: GameState; busy: boolean; onVote: (id: string) => void;
 }) {
   const { colors } = useApp();
   const voted = game.players.filter((p) => p.hasVoted).length;
@@ -284,17 +303,14 @@ function Voting({ game, busy, onVote, onFinish }: {
           ))}
         </View>
       </View>
-      {game.you.isHost && voted < game.players.length && (
-        <Btn kind="secondary" label="End the vote now" busy={busy} onPress={onFinish} />
-      )}
     </>
   );
 }
 
 // ---------- Results ----------
-function Results({ game, themes, busy, hostName, onTheme, onHints, onNext }: {
+function Results({ game, themes, busy, hostName, onTheme, onHints }: {
   game: GameState; themes: Theme[]; busy: boolean; hostName: string;
-  onTheme: (id: string) => void; onHints: (on: boolean) => void; onNext: () => void;
+  onTheme: (id: string) => void; onHints: (on: boolean) => void;
 }) {
   const { colors } = useApp();
   const r = game.result!;
@@ -355,8 +371,7 @@ function Results({ game, themes, busy, hostName, onTheme, onHints, onNext }: {
               </View>
             )}
             <HintToggle on={game.settings.hints} onChange={onHints} disabled={busy} />
-            <Btn label={busy ? 'Dealing…' : 'Play another round'} busy={busy} onPress={onNext} disabled={!game.canStart} />
-            {!game.canStart && <T size={14} color={colors.muted} style={{ marginTop: 10 }}>Need at least {game.minPlayers} players for another round.</T>}
+            {!game.canStart && <T size={14} color={colors.muted}>Need at least {game.minPlayers} players for another round.</T>}
           </>
         ) : (
           <>

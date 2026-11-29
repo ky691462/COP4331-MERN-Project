@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useState, type ReactNode } from 'react';
 import { Link, useNavigate, useParams } from 'react-router-dom';
 import TopBar from '../components/TopBar';
 import CodeTiles from '../components/CodeTiles';
@@ -6,6 +6,7 @@ import JoinQR from '../components/JoinQR';
 import ThemePicker from '../components/ThemePicker';
 import HolidayDecor from '../components/HolidayDecor';
 import HintToggle from '../components/HintToggle';
+import ConfirmDialog from '../components/ConfirmDialog';
 import {
   ApiError, castVote, finishVoting, getThemes, leaveGame, openVoting, setGameSettings, setGameTheme, startRound,
   type GameState, type Theme,
@@ -26,6 +27,7 @@ function GamePage() {
   const [error, setError] = useState<{ msg: string; at: GameState['status'] } | null>(null);
   const [busy, setBusy] = useState(false);
   const [themes, setThemes] = useState<Theme[]>([]);
+  const [confirmLeave, setConfirmLeave] = useState(false);
   useIdleLogout();
   useHoliday(game?.theme.id);
 
@@ -62,8 +64,9 @@ function GamePage() {
     navigate('/home');
   }
 
+  // Leave game asks first, so a stray tap doesn't drop you out of the room.
   const leaveButton = (
-    <button type="button" className="btn btn-ghost" onClick={doLeave}>Leave game</button>
+    <button type="button" className="btn btn-ghost" onClick={() => setConfirmLeave(true)}>Leave game</button>
   );
 
   if (gone) {
@@ -95,6 +98,12 @@ function GamePage() {
     <div className="app">
       <HolidayDecor themeId={game.theme.id} />
       <TopBar actions={leaveButton} />
+      <ConfirmDialog open={confirmLeave} title="Leave this game?"
+        body={game.you.isHost
+          ? 'You’ll be taken out of the room, and hosting passes to the next player.'
+          : 'You’ll be taken out of the room. You can join again with the code between rounds.'}
+        confirmLabel="Leave game" cancelLabel="Stay"
+        onConfirm={doLeave} onCancel={() => setConfirmLeave(false)} />
 
       <main className="home game">
         <div className="game-meta">
@@ -174,9 +183,11 @@ function Lobby({ game, themes, busy, hostName, onTheme, onHints, onStart }: {
                 <ThemePicker themes={themes} value={game.theme.id} onChange={onTheme} disabled={busy} name="lobby-theme" />
               )}
               <HintToggle on={game.settings.hints} onChange={onHints} disabled={busy} />
-              <button type="button" className="btn btn-primary" onClick={onStart} disabled={busy || !game.canStart}>
-                {busy ? 'Dealing…' : 'Start game'}
-              </button>
+              <ActionBar>
+                <button type="button" className="btn btn-primary" onClick={onStart} disabled={busy || !game.canStart}>
+                  {busy ? 'Dealing…' : 'Start game'}
+                </button>
+              </ActionBar>
               {missing > 0 && (
                 <p className="note">Need {missing} more {missing === 1 ? 'player' : 'players'} to start (minimum {game.minPlayers}).</p>
               )}
@@ -237,9 +248,11 @@ function Reveal({ game, busy, hostName, onVote }: {
           <h2 id="round-title">Round {game.round}</h2>
           <PlayerList game={game} />
           {game.you.isHost ? (
-            <button type="button" className="btn btn-primary" onClick={onVote} disabled={busy}>
-              Everyone’s given a clue: vote
-            </button>
+            <ActionBar>
+              <button type="button" className="btn btn-primary" onClick={onVote} disabled={busy}>
+                Everyone’s given a clue: vote
+              </button>
+            </ActionBar>
           ) : (
             <p className="note">When everyone has given a clue, {hostName} opens the vote.</p>
           )}
@@ -285,9 +298,11 @@ function Voting({ game, busy, onVote, onFinish }: {
         </ul>
       </div>
       {game.you.isHost && voted < game.players.length && (
-        <button type="button" className="btn btn-secondary btn-inline" onClick={onFinish} disabled={busy}>
-          End the vote now
-        </button>
+        <ActionBar>
+          <button type="button" className="btn btn-secondary btn-inline" onClick={onFinish} disabled={busy}>
+            End the vote now
+          </button>
+        </ActionBar>
       )}
     </>
   );
@@ -343,9 +358,11 @@ function Results({ game, themes, busy, hostName, onTheme, onHints, onNext }: {
                 <ThemePicker themes={themes} value={game.theme.id} onChange={onTheme} disabled={busy} name="next-theme" />
               )}
               <HintToggle on={game.settings.hints} onChange={onHints} disabled={busy} />
-              <button type="button" className="btn btn-primary" onClick={onNext} disabled={busy || !game.canStart}>
-                {busy ? 'Dealing…' : 'Play another round'}
-              </button>
+              <ActionBar>
+                <button type="button" className="btn btn-primary" onClick={onNext} disabled={busy || !game.canStart}>
+                  {busy ? 'Dealing…' : 'Play another round'}
+                </button>
+              </ActionBar>
               {!game.canStart && <p className="note">Need at least {game.minPlayers} players for another round.</p>}
             </>
           ) : (
@@ -358,6 +375,13 @@ function Results({ game, themes, busy, hostName, onTheme, onHints, onNext }: {
       </div>
     </>
   );
+}
+
+// Holds the host's main button for each step. On a computer it sits where it
+// always did; on a phone, CSS pins it to the bottom of the screen so it's
+// always under your thumb, even when the page is scrolled.
+function ActionBar({ children }: { children: ReactNode }) {
+  return <div className="action-bar">{children}</div>;
 }
 
 // Lets players (not just the host) know whether the impostor gets a hint.

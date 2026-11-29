@@ -85,20 +85,7 @@ function HomePage() {
         <p className="lede">Host a room and share the code, or join a friend's game.</p>
 
         <div className="grid">
-          <section className="panel panel-host" aria-labelledby="host-title">
-            <h2 id="host-title">Host a game</h2>
-            <p>Pick a theme for the secret words, then share your room code.</p>
-            <form onSubmit={doHost}>
-              {themes.length > 0 && <ThemePicker themes={themes} value={theme} onChange={setTheme} />}
-              <Field id="hostNick" label="Your nickname" required maxLength={20}
-                value={hostNick} onChange={(e) => setHostNick(e.target.value)} />
-              <button type="submit" className="btn btn-primary" disabled={hosting || themes.length === 0}>
-                {hosting ? 'Creating room…' : 'Create room'}
-              </button>
-            </form>
-            {hostMsg && <div className="alert alert-error" role="alert">{hostMsg}</div>}
-          </section>
-
+          {/* Join comes first: most people at a party are joining, not hosting. */}
           <section className="panel panel-join" aria-labelledby="join-title">
             <h2 id="join-title">Join a game</h2>
             <form onSubmit={doJoin}>
@@ -112,6 +99,20 @@ function HomePage() {
               </button>
             </form>
             {joinMsg && <div className="alert alert-error" role="alert">{joinMsg}</div>}
+          </section>
+
+          <section className="panel panel-host" aria-labelledby="host-title">
+            <h2 id="host-title">Host a game</h2>
+            <p>Pick a theme for the secret words, then share your room code.</p>
+            <form onSubmit={doHost}>
+              {themes.length > 0 && <ThemePicker themes={themes} value={theme} onChange={setTheme} />}
+              <Field id="hostNick" label="Your nickname" required maxLength={20}
+                value={hostNick} onChange={(e) => setHostNick(e.target.value)} />
+              <button type="submit" className="btn btn-primary" disabled={hosting || themes.length === 0}>
+                {hosting ? 'Creating room…' : 'Create room'}
+              </button>
+            </form>
+            {hostMsg && <div className="alert alert-error" role="alert">{hostMsg}</div>}
           </section>
         </div>
 

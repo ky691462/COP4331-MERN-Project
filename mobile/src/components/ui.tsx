@@ -3,7 +3,7 @@ import {
   ActivityIndicator, Pressable, ScrollView, StyleSheet, Text, TextInput, View,
   type StyleProp, type TextInputProps, type TextProps, type TextStyle, type ViewStyle,
 } from 'react-native';
-import { SafeAreaView } from 'react-native-safe-area-context';
+import { SafeAreaView, useSafeAreaInsets } from 'react-native-safe-area-context';
 import { useApp } from '@/lib/app-context';
 import { fonts, HOLIDAYS } from '@/lib/colors';
 
@@ -77,9 +77,10 @@ export function CodeTiles({ code }: { code: string }) {
 }
 
 // ---------- Buttons ----------
-export function Btn({ label, onPress, kind = 'primary', disabled = false, busy = false, style, accessibilityLabel, color }: {
+export function Btn({ label, onPress, kind = 'primary', disabled = false, busy = false, style, accessibilityLabel, color, small = false }: {
   label: string; onPress: () => void; kind?: 'primary' | 'secondary' | 'ghost'; color?: string;
   disabled?: boolean; busy?: boolean; style?: StyleProp<ViewStyle>; accessibilityLabel?: string;
+  small?: boolean; // ghost only: the slimmer size used in the top bar
 }) {
   const { colors } = useApp();
   const off = disabled || busy;
@@ -87,8 +88,8 @@ export function Btn({ label, onPress, kind = 'primary', disabled = false, busy =
   if (kind === 'ghost') {
     return (
       <Pressable onPress={onPress} disabled={off} accessibilityRole="button" accessibilityLabel={accessibilityLabel ?? label}
-        style={({ pressed }) => [styles.ghost, { borderColor: color ?? colors.onStage, opacity: pressed || off ? 0.7 : 1 }, style]}>
-        <T weight="heavy" size={15} color={color ?? colors.onStage}>{label}</T>
+        style={({ pressed }) => [styles.ghost, small && styles.ghostSmall, { borderColor: color ?? colors.onStage, opacity: pressed || off ? 0.7 : 1 }, style]}>
+        <T weight="heavy" size={small ? 14 : 15} color={color ?? colors.onStage}>{label}</T>
       </Pressable>
     );
   }
@@ -173,8 +174,13 @@ export function Tag({ label, odd = false }: { label: string; odd?: boolean }) {
 
 // ---------- Screen frame: game table background, safe areas, scrolling ----------
 // `edge` drops the padding so a child can run edge to edge and down to the bottom (login sheet).
-export function Screen({ children, top, edge = false }: { children: ReactNode; top?: ReactNode; edge?: boolean }) {
+// `bottom` is pinned under the scrolling content (the game's main button), so it
+// is always under your thumb. It sits above the iPhone home bar.
+export function Screen({ children, top, edge = false, bottom }: {
+  children: ReactNode; top?: ReactNode; edge?: boolean; bottom?: ReactNode;
+}) {
   const { colors, holiday } = useApp();
+  const insets = useSafeAreaInsets();
   return (
     <SafeAreaView style={{ flex: 1, backgroundColor: colors.stage }} edges={['top', 'left', 'right']}>
       <HolidayDecor themeId={holiday} />
@@ -182,6 +188,11 @@ export function Screen({ children, top, edge = false }: { children: ReactNode; t
         {top}
         {children}
       </ScrollView>
+      {bottom && (
+        <View style={[styles.bottomBar, { paddingBottom: 12 + insets.bottom, backgroundColor: colors.stage, borderTopColor: colors.line }]}>
+          <View style={styles.bottomInner}>{bottom}</View>
+        </View>
+      )}
     </SafeAreaView>
   );
 }
@@ -210,6 +221,9 @@ const styles = StyleSheet.create({
   edge: { flexGrow: 1 },
   btn: { minHeight: 52, paddingHorizontal: 18, alignItems: 'center', justifyContent: 'center' },
   ghost: { borderWidth: 2, borderRadius: 10, paddingHorizontal: 14, paddingVertical: 9 },
+  ghostSmall: { paddingHorizontal: 10, paddingVertical: 6 },
+  bottomBar: { paddingHorizontal: 16, paddingTop: 12, borderTopWidth: 2 },
+  bottomInner: { width: '100%', maxWidth: 560, alignSelf: 'center' },
   input: { fontFamily: fonts.regular, fontSize: 16, borderWidth: 2, borderRadius: 10, paddingHorizontal: 14, paddingVertical: 12 },
   alert: { borderWidth: 2, borderRadius: 10, padding: 14, marginBottom: 16, gap: 10 },
   chip: { flexDirection: 'row', alignItems: 'center', gap: 6, paddingHorizontal: 12, paddingVertical: 5 },

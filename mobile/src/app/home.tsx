@@ -77,15 +77,7 @@ export default function HomeScreen() {
         Host a room and share the code, or join a friend’s game.
       </T>
 
-      <Panel piece>
-        <H2>Host a game</H2>
-        <T color={colors.muted} style={{ marginBottom: 14 }}>Pick a theme for the secret words, then share your room code.</T>
-        {themes.length > 0 && <ThemePicker themes={themes} value={theme} onChange={setTheme} />}
-        <Field label="Your nickname" value={hostNick} onChangeText={setHostNick} maxLength={20} />
-        <Btn label={hosting ? 'Creating room…' : 'Create room'} busy={hosting} onPress={doHost} />
-        {!!hostMsg && <View style={{ marginTop: 16 }}><Alert kind="error">{hostMsg}</Alert></View>}
-      </Panel>
-
+      {/* Join comes first: most people at a party are joining, not hosting. */}
       <Panel>
         <H2>Join a game</H2>
         <Btn kind="secondary" label="Scan a room QR code" onPress={() => router.push('/scan')} style={{ marginBottom: 18 }} />
@@ -95,6 +87,15 @@ export default function HomeScreen() {
         <Field label="Nickname" value={nickname} onChangeText={setNickname} maxLength={20} onSubmitEditing={doJoin} />
         <Btn label={joining ? 'Joining…' : 'Join room'} busy={joining} onPress={doJoin} />
         {!!joinMsg && <View style={{ marginTop: 16 }}><Alert kind="error">{joinMsg}</Alert></View>}
+      </Panel>
+
+      <Panel piece>
+        <H2>Host a game</H2>
+        <T color={colors.muted} style={{ marginBottom: 14 }}>Pick a theme for the secret words, then share your room code.</T>
+        {themes.length > 0 && <ThemePicker themes={themes} value={theme} onChange={setTheme} />}
+        <Field label="Your nickname" value={hostNick} onChangeText={setHostNick} maxLength={20} />
+        <Btn label={hosting ? 'Creating room…' : 'Create room'} busy={hosting} onPress={doHost} />
+        {!!hostMsg && <View style={{ marginTop: 16 }}><Alert kind="error">{hostMsg}</Alert></View>}
       </Panel>
 
       <H2Stage>How to play</H2Stage>
