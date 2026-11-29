@@ -8,7 +8,7 @@ import HolidayDecor from '../components/HolidayDecor';
 import HintToggle from '../components/HintToggle';
 import ConfirmDialog from '../components/ConfirmDialog';
 import ModeToggle from '../components/ModeToggle';
-import { Chat, ClueBox, TurnList } from '../components/VirtualRound';
+import { ChatDrawer, ClueDialog, TurnBanner, TurnList } from '../components/VirtualRound';
 import {
   ApiError, castVote, finishVoting, getThemes, leaveGame, openVoting, sendChat, sendClue, setGameSettings,
   setGameTheme, skipTurn, startRound,
@@ -20,8 +20,8 @@ import { useIdleLogout } from '../lib/useIdleLogout';
 
 // One page for the whole game; what it shows follows game.status:
 // lobby -> reveal (see your word, give clues) -> voting -> results -> next round.
-// In virtual mode the reveal step also has typed clues in turn, and a chat
-// shows under every step.
+// In virtual mode the reveal step asks each player for a typed clue in turn
+// (a pop-up on your turn), and a Chat button opens free chat at any step.
 const TOO_LATE = 'The game moved on before that went through, so your screen has been updated.';
 
 function GamePage() {
@@ -132,6 +132,7 @@ function GamePage() {
         )}
         {game.status === 'reveal' && (
           <Reveal game={game} busy={busy} hostName={hostName}
+            error={error && error.at === 'reveal' ? error.msg : null}
             onVote={() => act(() => openVoting(game.code))}
             onClue={(text) => act(() => sendClue(game.code, text))}
             onSkip={(id) => act(() => skipTurn(game.code, id))} />
@@ -149,10 +150,11 @@ function GamePage() {
             onNext={() => act(() => startRound(game.code))} />
         )}
 
-        {game.settings.mode === 'virtual' && (
-          <Chat game={game} onSend={(text) => act(() => sendChat(game.code, text))} />
-        )}
       </main>
+
+      {game.settings.mode === 'virtual' && (
+        <ChatDrawer game={game} onSend={(text) => act(() => sendChat(game.code, text))} />
+      )}
     </div>
   );
 }
@@ -223,8 +225,8 @@ function Lobby({ game, themes, busy, hostName, onTheme, onHints, onMode, onStart
 
 // ---------- Reveal: see your word, give clues ----------
 // In person: clues are said out loud. Virtual: players type them in turn.
-function Reveal({ game, busy, hostName, onVote, onClue, onSkip }: {
-  game: GameState; busy: boolean; hostName: string; onVote: () => void;
+function Reveal({ game, busy, hostName, error, onVote, onClue, onSkip }: {
+  game: GameState; busy: boolean; hostName: string; error: string | null; onVote: () => void;
   onClue: (text: string) => Promise<boolean>; onSkip: (userId: string) => void;
 }) {
   // Hidden by default so people next to you can't peek.
@@ -233,15 +235,28 @@ function Reveal({ game, busy, hostName, onVote, onClue, onSkip }: {
   const virtual = game.settings.mode === 'virtual' && game.turn !== null;
   // Virtual: the vote opens only once everyone has given a clue (or was skipped).
   const cluesDone = !virtual || game.turn!.done;
+  const myTurn = virtual && game.turn!.currentUserId === game.you.userId;
+  const up = virtual ? game.turn!.order.find((t) => t.isCurrent) : undefined;
+  // The clue pop-up opens by itself on your turn. "Not yet" hides it for this round.
+  const [hiddenFor, setHiddenFor] = useState<number | null>(null);
+  const clueOpen = myTurn && hiddenFor !== game.round;
 
   return (
     <>
       <h1>Your secret</h1>
       <p className="lede">
         {virtual
-          ? 'Tap the card to see it. When it’s your turn, type a one-word clue.'
+          ? 'Tap the card to see it. Players take turns in a random order, and a pop-up asks for your clue when it’s yours.'
           : 'Tap the card to see it. Then take turns giving a one-word clue out loud.'}
       </p>
+
+      {virtual && (
+        <>
+          <TurnBanner game={game} onOpenClue={() => setHiddenFor(null)} />
+          <ClueDialog game={game} open={clueOpen} busy={busy} error={clueOpen ? error : null}
+            onClose={() => setHiddenFor(game.round)} onClue={onClue} />
+        </>
+      )}
 
       <div className="reveal">
         <button type="button" className={`word-card ${shown ? 'is-shown' : ''} ${shown && isImpostor ? 'is-impostor' : ''}`}
@@ -271,11 +286,17 @@ function Reveal({ game, busy, hostName, onVote, onClue, onSkip }: {
         </button>
 
         <section className="panel panel-join reveal-side" aria-labelledby="round-title">
-          <h2 id="round-title">Round {game.round}</h2>
+          <h2 id="round-title">{virtual ? `Round ${game.round} clues` : `Round ${game.round}`}</h2>
           {virtual ? (
             <>
               <TurnList turn={game.turn!} youId={game.you.userId} />
-              <ClueBox game={game} busy={busy} onClue={onClue} onSkip={onSkip} />
+              {/* The host can move past a player who isn't answering. */}
+              {game.you.isHost && up && !myTurn && (
+                <button type="button" className="btn btn-secondary btn-small skip-btn" disabled={busy}
+                  onClick={() => onSkip(up.userId)}>
+                  Skip {up.nickname}
+                </button>
+              )}
             </>
           ) : (
             <PlayerList game={game} />
