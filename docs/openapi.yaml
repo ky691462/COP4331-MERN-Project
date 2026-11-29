@@ -41,7 +41,7 @@ components:
         kind: { type: string, enum: [general, holiday] }
         emoji: { type: string, example: 🎃 }
         description: { type: string, example: Spooky season }
-        wordCount: { type: integer, example: 24 }
+        wordCount: { type: integer, example: 30 }
         inSeason: { type: boolean, description: Holiday theme whose season is now }
     Player:
       type: object

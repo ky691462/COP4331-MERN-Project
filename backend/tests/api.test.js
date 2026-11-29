@@ -106,6 +106,23 @@ describe('a full game', () => {
         const ids = res.body.themes.map((t) => t.id);
         ['animals', 'halloween', 'winter-holidays'].forEach((id) => assert.ok(ids.includes(id)));
         assert.equal(res.body.themes[0].words, undefined); // words stay secret
+        assert.equal(res.body.themes[0].hints, undefined); // hints stay secret too
+        ['at-home', 'tech', 'music', 'college'].forEach((id) => assert.ok(ids.includes(id)));
+    });
+
+    test('every word in every theme has its own hint', () => {
+        const { themes, hintFor } = require('../data/themes');
+        for (const t of themes) {
+            assert.ok(t.words.length >= 30, `${t.id} has at least 30 words`);
+            assert.equal(new Set(t.words).size, t.words.length, `${t.id} has no repeated words`);
+            for (const w of t.words) {
+                assert.equal(typeof w, 'string');
+                const hint = hintFor(t.id, w);
+                assert.ok(hint, `${t.id}: "${w}" has a hint`);
+                assert.ok(!hint.toLowerCase().includes(w.toLowerCase()), `${t.id}: hint for "${w}" doesn't give it away`);
+            }
+        }
+        assert.equal(hintFor('nope', 'Pizza'), null);
     });
 
     test('host creates a themed lobby', async () => {
