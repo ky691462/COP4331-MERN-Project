@@ -7,16 +7,21 @@ import ThemePicker from '../components/ThemePicker';
 import HolidayDecor from '../components/HolidayDecor';
 import HintToggle from '../components/HintToggle';
 import ConfirmDialog from '../components/ConfirmDialog';
+import ModeToggle from '../components/ModeToggle';
+import { Chat, ClueBox, TurnList } from '../components/VirtualRound';
 import {
-  ApiError, castVote, finishVoting, getThemes, leaveGame, openVoting, setGameSettings, setGameTheme, startRound,
-  type GameState, type Theme,
+  ApiError, castVote, finishVoting, getThemes, leaveGame, openVoting, sendChat, sendClue, setGameSettings,
+  setGameTheme, skipTurn, startRound,
+  type GameMode, type GameState, type Theme,
 } from '../lib/api';
 import { useGame } from '../lib/useGame';
 import { useHoliday } from '../lib/holiday';
 import { useIdleLogout } from '../lib/useIdleLogout';
 
 // One page for the whole game; what it shows follows game.status:
-// lobby -> reveal (see your word, give clues out loud) -> voting -> results -> next round.
+// lobby -> reveal (see your word, give clues) -> voting -> results -> next round.
+// In virtual mode the reveal step also has typed clues in turn, and a chat
+// shows under every step.
 const TOO_LATE = 'The game moved on before that went through, so your screen has been updated.';
 
 function GamePage() {
@@ -38,13 +43,15 @@ function GamePage() {
   // Run a game action; its reply replaces the state right away.
   // If the game already moved on (e.g. a vote tapped just as voting closed),
   // show the latest screen with a plain note instead of the server's error.
-  async function act(action: () => Promise<GameState>) {
-    if (!game) return;
+  // Returns true when it went through (the chat box uses that to clear itself).
+  async function act(action: () => Promise<GameState>): Promise<boolean> {
+    if (!game) return false;
     const was = game.status;
     setBusy(true);
     setError(null);
     try {
       apply(await action());
+      return true;
     } catch (err) {
       const msg = err instanceof Error ? err.message : 'Something went wrong.';
       if (err instanceof ApiError && err.status === 409) {
@@ -54,6 +61,7 @@ function GamePage() {
       } else {
         setError({ msg, at: was });
       }
+      return false;
     } finally {
       setBusy(false);
     }
@@ -119,11 +127,14 @@ function GamePage() {
           <Lobby game={game} themes={themes} busy={busy} hostName={hostName}
             onTheme={(t) => act(() => setGameTheme(game.code, t))}
             onHints={(on) => act(() => setGameSettings(game.code, { hints: on }))}
+            onMode={(m) => act(() => setGameSettings(game.code, { mode: m }))}
             onStart={() => act(() => startRound(game.code))} />
         )}
         {game.status === 'reveal' && (
           <Reveal game={game} busy={busy} hostName={hostName}
-            onVote={() => act(() => openVoting(game.code))} />
+            onVote={() => act(() => openVoting(game.code))}
+            onClue={(text) => act(() => sendClue(game.code, text))}
+            onSkip={(id) => act(() => skipTurn(game.code, id))} />
         )}
         {game.status === 'voting' && (
           <Voting game={game} busy={busy}
@@ -134,7 +145,12 @@ function GamePage() {
           <Results game={game} themes={themes} busy={busy} hostName={hostName}
             onTheme={(t) => act(() => setGameTheme(game.code, t))}
             onHints={(on) => act(() => setGameSettings(game.code, { hints: on }))}
+            onMode={(m) => act(() => setGameSettings(game.code, { mode: m }))}
             onNext={() => act(() => startRound(game.code))} />
+        )}
+
+        {game.settings.mode === 'virtual' && (
+          <Chat game={game} onSend={(text) => act(() => sendChat(game.code, text))} />
         )}
       </main>
     </div>
@@ -142,9 +158,9 @@ function GamePage() {
 }
 
 // ---------- Lobby ----------
-function Lobby({ game, themes, busy, hostName, onTheme, onHints, onStart }: {
+function Lobby({ game, themes, busy, hostName, onTheme, onHints, onMode, onStart }: {
   game: GameState; themes: Theme[]; busy: boolean; hostName: string;
-  onTheme: (id: string) => void; onHints: (on: boolean) => void; onStart: () => void;
+  onTheme: (id: string) => void; onHints: (on: boolean) => void; onMode: (m: GameMode) => void; onStart: () => void;
 }) {
   const [copied, setCopied] = useState(false);
   const missing = Math.max(0, game.minPlayers - game.players.length);
@@ -182,6 +198,7 @@ function Lobby({ game, themes, busy, hostName, onTheme, onHints, onStart }: {
               {themes.length > 0 && (
                 <ThemePicker themes={themes} value={game.theme.id} onChange={onTheme} disabled={busy} name="lobby-theme" />
               )}
+              <ModeToggle mode={game.settings.mode} onChange={onMode} disabled={busy} />
               <HintToggle on={game.settings.hints} onChange={onHints} disabled={busy} />
               <ActionBar>
                 <button type="button" className="btn btn-primary" onClick={onStart} disabled={busy || !game.canStart}>
@@ -204,18 +221,27 @@ function Lobby({ game, themes, busy, hostName, onTheme, onHints, onStart }: {
   );
 }
 
-// ---------- Reveal: see your word, give clues out loud ----------
-function Reveal({ game, busy, hostName, onVote }: {
+// ---------- Reveal: see your word, give clues ----------
+// In person: clues are said out loud. Virtual: players type them in turn.
+function Reveal({ game, busy, hostName, onVote, onClue, onSkip }: {
   game: GameState; busy: boolean; hostName: string; onVote: () => void;
+  onClue: (text: string) => Promise<boolean>; onSkip: (userId: string) => void;
 }) {
   // Hidden by default so people next to you can't peek.
   const [shown, setShown] = useState(false);
   const { isImpostor, word } = game.you;
+  const virtual = game.settings.mode === 'virtual' && game.turn !== null;
+  // Virtual: the vote opens only once everyone has given a clue (or was skipped).
+  const cluesDone = !virtual || game.turn!.done;
 
   return (
     <>
       <h1>Your secret</h1>
-      <p className="lede">Tap the card to see it. Then take turns giving a one-word clue out loud.</p>
+      <p className="lede">
+        {virtual
+          ? 'Tap the card to see it. When it’s your turn, type a one-word clue.'
+          : 'Tap the card to see it. Then take turns giving a one-word clue out loud.'}
+      </p>
 
       <div className="reveal">
         <button type="button" className={`word-card ${shown ? 'is-shown' : ''} ${shown && isImpostor ? 'is-impostor' : ''}`}
@@ -246,11 +272,18 @@ function Reveal({ game, busy, hostName, onVote }: {
 
         <section className="panel panel-join reveal-side" aria-labelledby="round-title">
           <h2 id="round-title">Round {game.round}</h2>
-          <PlayerList game={game} />
+          {virtual ? (
+            <>
+              <TurnList turn={game.turn!} youId={game.you.userId} />
+              <ClueBox game={game} busy={busy} onClue={onClue} onSkip={onSkip} />
+            </>
+          ) : (
+            <PlayerList game={game} />
+          )}
           {game.you.isHost ? (
             <ActionBar>
-              <button type="button" className="btn btn-primary" onClick={onVote} disabled={busy}>
-                Everyone’s given a clue: vote
+              <button type="button" className="btn btn-primary" onClick={onVote} disabled={busy || !cluesDone}>
+                {cluesDone ? 'Everyone’s given a clue: vote' : 'Waiting for clues…'}
               </button>
             </ActionBar>
           ) : (
@@ -279,11 +312,14 @@ function Voting({ game, busy, onVote, onFinish }: {
       <ul className="vote-grid" aria-label="Players to vote for">
         {others.map((p) => {
           const mine = game.you.vote === p.userId;
+          // Virtual mode: show what each player typed, to help you decide.
+          const t = game.turn?.order.find((x) => x.userId === p.userId);
           return (
             <li key={p.userId}>
               <button type="button" className={`vote-card ${mine ? 'is-mine' : ''}`} disabled={busy}
                 aria-pressed={mine} onClick={() => onVote(p.userId)}>
                 <span className="vote-name">{p.nickname}</span>
+                {t && <span className="vote-clue">{t.clue ? `“${t.clue}”` : t.skipped ? 'Skipped' : 'No clue'}</span>}
                 <span className="vote-state">{mine ? 'Your vote' : 'Vote'}</span>
               </button>
             </li>
@@ -309,9 +345,9 @@ function Voting({ game, busy, onVote, onFinish }: {
 }
 
 // ---------- Results ----------
-function Results({ game, themes, busy, hostName, onTheme, onHints, onNext }: {
+function Results({ game, themes, busy, hostName, onTheme, onHints, onMode, onNext }: {
   game: GameState; themes: Theme[]; busy: boolean; hostName: string;
-  onTheme: (id: string) => void; onHints: (on: boolean) => void; onNext: () => void;
+  onTheme: (id: string) => void; onHints: (on: boolean) => void; onMode: (m: GameMode) => void; onNext: () => void;
 }) {
   const r = game.result!;
   const youWereIt = r.impostorId === game.you.userId;
@@ -357,6 +393,7 @@ function Results({ game, themes, busy, hostName, onTheme, onHints, onNext }: {
               {themes.length > 0 && (
                 <ThemePicker themes={themes} value={game.theme.id} onChange={onTheme} disabled={busy} name="next-theme" />
               )}
+              <ModeToggle mode={game.settings.mode} onChange={onMode} disabled={busy} />
               <HintToggle on={game.settings.hints} onChange={onHints} disabled={busy} />
               <ActionBar>
                 <button type="button" className="btn btn-primary" onClick={onNext} disabled={busy || !game.canStart}>
@@ -384,11 +421,12 @@ function ActionBar({ children }: { children: ReactNode }) {
   return <div className="action-bar">{children}</div>;
 }
 
-// Lets players (not just the host) know whether the impostor gets a hint.
+// Lets players (not just the host) see the host's settings.
 function HintsNote({ game }: { game: GameState }) {
   return (
     <p className="note">
       Impostor hint: <strong>{game.settings.hints ? 'on' : 'off'}</strong>
+      {' · '}Clues: <strong>{game.settings.mode === 'virtual' ? 'typed (virtual)' : 'out loud (in person)'}</strong>
     </p>
   );
 }

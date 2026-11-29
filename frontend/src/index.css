@@ -546,3 +546,79 @@ body { transition: background-color 300ms ease; }
 .confirm-card p { color: var(--muted); }
 .confirm-buttons { display: flex; gap: 0.75rem; margin-top: 1.25rem; }
 .confirm-buttons .btn { flex: 1; }
+
+/* ---------- Virtual mode ---------- */
+/* Host's "In person / Virtual" switch: two radio buttons as one segmented control */
+.mode-toggle { border: 0; padding: 0; margin: 1.25rem 0 0.9rem; min-width: 0; }
+.mode-toggle legend { font-weight: 700; font-size: 0.95rem; margin-bottom: 0.4rem; padding: 0; }
+.mode-options { display: grid; grid-template-columns: 1fr 1fr; gap: 0.5rem; }
+.mode-option {
+  position: relative; display: flex; flex-direction: column; gap: 0.1rem; cursor: pointer;
+  padding: 0.55rem 0.75rem; border: 2px solid var(--line); border-radius: 12px;
+  background: var(--haze); color: var(--ink);
+}
+.mode-option input { position: absolute; opacity: 0; inset: 0; margin: 0; cursor: pointer; }
+.mode-option:has(input:focus-visible) { outline: 3px solid var(--odd); outline-offset: 2px; }
+.mode-option.is-on { background: var(--ink); color: var(--paper); box-shadow: var(--lift); }
+.mode-toggle:disabled .mode-option { cursor: wait; opacity: 0.75; }
+.mode-title { font-weight: 800; }
+.mode-sub { font-size: 0.82rem; opacity: 0.85; }
+
+/* The round's clue order */
+.turns { list-style: none; counter-reset: turn; padding: 0; margin: 0 0 1rem; display: grid; gap: 0.4rem; }
+.turns li {
+  counter-increment: turn; display: flex; align-items: center; gap: 0.6rem;
+  padding: 0.45rem 0.7rem; border: 2px solid var(--line); border-radius: 10px; background: var(--paper);
+}
+.turns li::before {
+  content: counter(turn); flex: none; width: 1.6rem; height: 1.6rem; border-radius: 50%;
+  display: grid; place-items: center; font-weight: 800; font-size: 0.85rem;
+  background: var(--haze); border: 2px solid var(--line);
+}
+.turns li.is-current { background: var(--haze); box-shadow: var(--lift); }
+.turns li.is-current::before { background: var(--ink); color: var(--paper); }
+.turns li.is-skipped { opacity: 0.6; }
+.turn-name { font-weight: 700; flex: 1; min-width: 0; overflow-wrap: anywhere; }
+.turn-you { font-weight: 500; color: var(--muted); }
+.turn-clue { font-weight: 800; text-align: right; overflow-wrap: anywhere; }
+
+.clue-box { display: grid; gap: 0.6rem; margin-bottom: 0.5rem; }
+.clue-label { display: block; font-weight: 800; margin-bottom: 0.4rem; }
+.clue-wait { margin: 0; }
+.clue-done { margin-top: 0; }
+.btn.btn-small { padding: 0.4rem 0.9rem; font-size: 0.9rem; justify-self: start; width: auto; margin: 0; }
+.reveal-side .clue-box .btn { margin-top: 0; }
+
+/* Text box + button on one row (clue and chat) */
+.send-row { display: flex; gap: 0.5rem; align-items: stretch; }
+.send-row input {
+  flex: 1; min-width: 0; font: inherit; font-size: 1rem; padding: 0.65rem 0.8rem;
+  border: 2px solid var(--line); border-radius: 12px; background: var(--haze); color: var(--ink);
+}
+.send-row input:focus { background: var(--paper); outline: none; box-shadow: 0 0 0 3px var(--odd); }
+.send-row .btn { width: auto; margin: 0; flex: none; }
+
+/* Chat */
+.chat { margin-top: 1.5rem; }
+.chat-lines {
+  list-style: none; padding: 0.25rem 0.25rem 0.5rem; margin: 0 0 0.75rem;
+  height: 16rem; overflow-y: auto; display: flex; flex-direction: column; gap: 0.45rem;
+}
+.chat-line {
+  align-self: flex-start; max-width: 85%; display: flex; flex-direction: column;
+  padding: 0.4rem 0.7rem; border: 2px solid var(--line); border-radius: 12px 12px 12px 4px;
+  background: var(--haze);
+}
+.chat-line.is-mine { align-self: flex-end; border-radius: 12px 12px 4px 12px; background: var(--paper); }
+.chat-line.is-clue { background: var(--ink); color: var(--paper); box-shadow: 0 3px 0 var(--line); }
+.chat-line.is-clue .chat-text { font-weight: 800; font-size: 1.1rem; }
+.chat-who { font-size: 0.75rem; font-weight: 700; opacity: 0.8; }
+.chat-text { overflow-wrap: anywhere; }
+.chat-system { align-self: center; text-align: center; font-size: 0.82rem; color: var(--muted); font-weight: 600; }
+
+.vote-clue { font-weight: 800; font-size: 1.05rem; overflow-wrap: anywhere; }
+
+@media (max-width: 600px) {
+  .chat-lines { height: 13rem; }
+  .send-row .btn { padding-left: 0.9rem; padding-right: 0.9rem; }
+}
