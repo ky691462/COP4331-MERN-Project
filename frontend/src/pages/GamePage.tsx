@@ -5,8 +5,9 @@ import CodeTiles from '../components/CodeTiles';
 import JoinQR from '../components/JoinQR';
 import ThemePicker from '../components/ThemePicker';
 import HolidayDecor from '../components/HolidayDecor';
+import HintToggle from '../components/HintToggle';
 import {
-  ApiError, castVote, finishVoting, getThemes, leaveGame, openVoting, setGameTheme, startRound,
+  ApiError, castVote, finishVoting, getThemes, leaveGame, openVoting, setGameSettings, setGameTheme, startRound,
   type GameState, type Theme,
 } from '../lib/api';
 import { useGame } from '../lib/useGame';
@@ -108,6 +109,7 @@ function GamePage() {
         {game.status === 'lobby' && (
           <Lobby game={game} themes={themes} busy={busy} hostName={hostName}
             onTheme={(t) => act(() => setGameTheme(game.code, t))}
+            onHints={(on) => act(() => setGameSettings(game.code, { hints: on }))}
             onStart={() => act(() => startRound(game.code))} />
         )}
         {game.status === 'reveal' && (
@@ -122,6 +124,7 @@ function GamePage() {
         {game.status === 'results' && (
           <Results game={game} themes={themes} busy={busy} hostName={hostName}
             onTheme={(t) => act(() => setGameTheme(game.code, t))}
+            onHints={(on) => act(() => setGameSettings(game.code, { hints: on }))}
             onNext={() => act(() => startRound(game.code))} />
         )}
       </main>
@@ -130,9 +133,9 @@ function GamePage() {
 }
 
 // ---------- Lobby ----------
-function Lobby({ game, themes, busy, hostName, onTheme, onStart }: {
+function Lobby({ game, themes, busy, hostName, onTheme, onHints, onStart }: {
   game: GameState; themes: Theme[]; busy: boolean; hostName: string;
-  onTheme: (id: string) => void; onStart: () => void;
+  onTheme: (id: string) => void; onHints: (on: boolean) => void; onStart: () => void;
 }) {
   const [copied, setCopied] = useState(false);
   const missing = Math.max(0, game.minPlayers - game.players.length);
@@ -170,6 +173,7 @@ function Lobby({ game, themes, busy, hostName, onTheme, onStart }: {
               {themes.length > 0 && (
                 <ThemePicker themes={themes} value={game.theme.id} onChange={onTheme} disabled={busy} name="lobby-theme" />
               )}
+              <HintToggle on={game.settings.hints} onChange={onHints} disabled={busy} />
               <button type="button" className="btn btn-primary" onClick={onStart} disabled={busy || !game.canStart}>
                 {busy ? 'Dealing…' : 'Start game'}
               </button>
@@ -178,7 +182,10 @@ function Lobby({ game, themes, busy, hostName, onTheme, onStart }: {
               )}
             </>
           ) : (
-            <p className="note">The host picks the theme and starts the round.</p>
+            <>
+              <p className="note">The host picks the theme and starts the round.</p>
+              <HintsNote game={game} />
+            </>
           )}
         </section>
       </div>
@@ -216,6 +223,12 @@ function Reveal({ game, busy, hostName, onVote }: {
               <span className="word-label">You are</span>
               <span className="word">the impostor</span>
               <span className="word-hint">Theme: {game.theme.emoji} {game.theme.name}. Blend in.</span>
+              {game.settings.hints && (
+                <span className="word-clue">
+                  <small>Your hint</small>
+                  {game.you.hint ?? 'No hint for this word. Bluff!'}
+                </span>
+              )}
             </>
           )}
         </button>
@@ -281,9 +294,9 @@ function Voting({ game, busy, onVote, onFinish }: {
 }
 
 // ---------- Results ----------
-function Results({ game, themes, busy, hostName, onTheme, onNext }: {
+function Results({ game, themes, busy, hostName, onTheme, onHints, onNext }: {
   game: GameState; themes: Theme[]; busy: boolean; hostName: string;
-  onTheme: (id: string) => void; onNext: () => void;
+  onTheme: (id: string) => void; onHints: (on: boolean) => void; onNext: () => void;
 }) {
   const r = game.result!;
   const youWereIt = r.impostorId === game.you.userId;
@@ -296,6 +309,7 @@ function Results({ game, themes, busy, hostName, onTheme, onNext }: {
       <h1>{r.caught ? 'Impostor caught!' : 'The impostor got away!'}</h1>
       <p className="lede">
         {youWereIt ? 'You were' : <><strong>{r.impostorNickname}</strong> was</>} the impostor. The word was <strong>{r.word}</strong>.
+        {r.hint && <> The impostor’s hint was <strong>“{r.hint}”</strong>.</>}
       </p>
 
       <div className="grid">
@@ -328,17 +342,30 @@ function Results({ game, themes, busy, hostName, onTheme, onNext }: {
               {themes.length > 0 && (
                 <ThemePicker themes={themes} value={game.theme.id} onChange={onTheme} disabled={busy} name="next-theme" />
               )}
+              <HintToggle on={game.settings.hints} onChange={onHints} disabled={busy} />
               <button type="button" className="btn btn-primary" onClick={onNext} disabled={busy || !game.canStart}>
                 {busy ? 'Dealing…' : 'Play another round'}
               </button>
               {!game.canStart && <p className="note">Need at least {game.minPlayers} players for another round.</p>}
             </>
           ) : (
-            <p className="note">Waiting for {hostName} to start the next round. New players can join now.</p>
+            <>
+              <p className="note">Waiting for {hostName} to start the next round. New players can join now.</p>
+              <HintsNote game={game} />
+            </>
           )}
         </section>
       </div>
     </>
+  );
+}
+
+// Lets players (not just the host) know whether the impostor gets a hint.
+function HintsNote({ game }: { game: GameState }) {
+  return (
+    <p className="note">
+      Impostor hint: <strong>{game.settings.hints ? 'on' : 'off'}</strong>
+    </p>
   );
 }
 

@@ -111,6 +111,8 @@ export interface GameState {
   round: number;
   theme: Theme;
   hostId: string;
+  // Host settings (everyone can see them)
+  settings: { hints: boolean };
   minPlayers: number;
   maxPlayers: number;
   players: Player[];
@@ -120,6 +122,8 @@ export interface GameState {
     isHost: boolean;
     isImpostor: boolean;
     word: string | null;
+    // Only the impostor gets a hint, and only when the host has hints on
+    hint: string | null;
     vote: string | null;
   };
   canStart: boolean;
@@ -127,6 +131,7 @@ export interface GameState {
     impostorId: string;
     impostorNickname: string;
     word: string;
+    hint: string | null; // the impostor's hint that round (null if hints were off)
     caught: boolean;
     votes: { userId: string; nickname: string; votes: number; votedFor: string | null }[];
   };
@@ -168,6 +173,9 @@ export const getGame = (code: string) =>
 
 export const setGameTheme = (code: string, theme: string) =>
   request<GameState>('PUT', `/api/games/${encodeURIComponent(code)}/theme`, { theme });
+
+export const setGameSettings = (code: string, settings: { hints?: boolean }) =>
+  request<GameState>('PUT', `/api/games/${encodeURIComponent(code)}/settings`, settings);
 
 export const startRound = (code: string) =>
   request<GameState>('POST', `/api/games/${encodeURIComponent(code)}/start`);
