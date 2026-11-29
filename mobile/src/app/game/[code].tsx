@@ -4,15 +4,19 @@ import { Redirect, router, useLocalSearchParams } from 'expo-router';
 import QRCode from 'react-native-qrcode-svg';
 import { Alert, Btn, Chip, CodeTiles, H1, H2, Lifted, Panel, Screen, T, Tag } from '@/components/ui';
 import { ConfirmSheet, HintToggle, ThemePicker, TopBar } from '@/components/parts';
+import { Chat, ClueBox, ModeToggle, TurnList } from '@/components/virtual';
 import {
-  ApiError, castVote, finishVoting, getThemes, leaveGame, openVoting, setGameSettings, setGameTheme, startRound, WEB_URL,
-  type GameState, type Theme,
+  ApiError, castVote, finishVoting, getThemes, leaveGame, openVoting, sendChat, sendClue, setGameSettings, setGameTheme,
+  skipTurn, startRound, WEB_URL,
+  type GameMode, type GameState, type Theme,
 } from '@/lib/api';
 import { useApp, useHolidaySkin } from '@/lib/app-context';
 import { useGame } from '@/lib/useGame';
 
 // One screen for the whole game; what it shows follows game.status:
-// lobby -> reveal (see your word, give clues out loud) -> voting -> results -> next round.
+// lobby -> reveal (see your word, give clues) -> voting -> results -> next round.
+// In virtual mode the reveal step also has typed clues in turn, and a chat
+// shows under every step.
 const TOO_LATE = 'The game moved on before that went through, so your screen has been updated.';
 
 export default function GameScreen() {
@@ -35,13 +39,15 @@ export default function GameScreen() {
   // Run a game action; its reply replaces the state right away.
   // If the game already moved on (e.g. a vote tapped just as voting closed),
   // show the latest screen with a plain note instead of the server's error.
-  async function act(action: () => Promise<GameState>) {
-    if (!game) return;
+  // Returns true when it went through (the chat box uses that to clear itself).
+  async function act(action: () => Promise<GameState>): Promise<boolean> {
+    if (!game) return false;
     const was = game.status;
     setBusy(true);
     setError(null);
     try {
       apply(await action());
+      return true;
     } catch (err) {
       const msg = err instanceof Error ? err.message : 'Something went wrong.';
       if (err instanceof ApiError && err.status === 409) {
@@ -51,6 +57,7 @@ export default function GameScreen() {
       } else {
         setError({ msg, at: was });
       }
+      return false;
     } finally {
       setBusy(false);
     }
@@ -90,7 +97,12 @@ export default function GameScreen() {
     if (game.status === 'lobby') {
       main = { label: busy ? 'Dealing…' : 'Start game', onPress: () => act(() => startRound(game.code)), disabled: !game.canStart };
     } else if (game.status === 'reveal') {
-      main = { label: 'Everyone’s given a clue: vote', onPress: () => act(() => openVoting(game.code)) };
+      // Virtual: the vote opens only once everyone has given a clue (or was skipped).
+      const cluesDone = !game.turn || game.turn.done;
+      main = {
+        label: cluesDone ? 'Everyone’s given a clue: vote' : 'Waiting for clues…',
+        onPress: () => act(() => openVoting(game.code)), disabled: !cluesDone,
+      };
     } else if (game.status === 'voting' && voted < game.players.length) {
       main = { label: 'End the vote now', kind: 'secondary', onPress: () => act(() => finishVoting(game.code)) };
     } else if (game.status === 'results') {
@@ -119,10 +131,13 @@ export default function GameScreen() {
       {game.status === 'lobby' && (
         <Lobby game={game} themes={themes} busy={busy} hostName={hostName}
           onTheme={(t) => act(() => setGameTheme(game.code, t))}
-          onHints={(on) => act(() => setGameSettings(game.code, { hints: on }))} />
+          onHints={(on) => act(() => setGameSettings(game.code, { hints: on }))}
+          onMode={(m) => act(() => setGameSettings(game.code, { mode: m }))} />
       )}
       {game.status === 'reveal' && (
-        <Reveal game={game} hostName={hostName} />
+        <Reveal game={game} hostName={hostName} busy={busy}
+          onClue={(text) => act(() => sendClue(game.code, text))}
+          onSkip={(id) => act(() => skipTurn(game.code, id))} />
       )}
       {game.status === 'voting' && (
         <Voting game={game} busy={busy} onVote={(id) => act(() => castVote(game.code, id))} />
@@ -130,16 +145,21 @@ export default function GameScreen() {
       {game.status === 'results' && (
         <Results game={game} themes={themes} busy={busy} hostName={hostName}
           onTheme={(t) => act(() => setGameTheme(game.code, t))}
-          onHints={(on) => act(() => setGameSettings(game.code, { hints: on }))} />
+          onHints={(on) => act(() => setGameSettings(game.code, { hints: on }))}
+          onMode={(m) => act(() => setGameSettings(game.code, { mode: m }))} />
+      )}
+
+      {game.settings.mode === 'virtual' && (
+        <Chat game={game} onSend={(text) => act(() => sendChat(game.code, text))} />
       )}
     </Screen>
   );
 }
 
 // ---------- Lobby ----------
-function Lobby({ game, themes, busy, hostName, onTheme, onHints }: {
+function Lobby({ game, themes, busy, hostName, onTheme, onHints, onMode }: {
   game: GameState; themes: Theme[]; busy: boolean; hostName: string;
-  onTheme: (id: string) => void; onHints: (on: boolean) => void;
+  onTheme: (id: string) => void; onHints: (on: boolean) => void; onMode: (m: GameMode) => void;
 }) {
   const { colors } = useApp();
   const missing = Math.max(0, game.minPlayers - game.players.length);
@@ -178,6 +198,7 @@ function Lobby({ game, themes, busy, hostName, onTheme, onHints }: {
                 <ThemePicker themes={themes} value={game.theme.id} onChange={onTheme} disabled={busy} />
               </View>
             )}
+            <ModeToggle mode={game.settings.mode} onChange={onMode} disabled={busy} />
             <HintToggle on={game.settings.hints} onChange={onHints} disabled={busy} />
             {missing > 0 && (
               <T size={15} color={colors.muted}>
@@ -197,17 +218,24 @@ function Lobby({ game, themes, busy, hostName, onTheme, onHints }: {
 }
 
 // ---------- Reveal ----------
-function Reveal({ game, hostName }: { game: GameState; hostName: string }) {
+// In person: clues are said out loud. Virtual: players type them in turn.
+function Reveal({ game, hostName, busy, onClue, onSkip }: {
+  game: GameState; hostName: string; busy: boolean;
+  onClue: (text: string) => Promise<boolean>; onSkip: (userId: string) => void;
+}) {
   const { colors } = useApp();
   const [shown, setShown] = useState(false); // hidden so neighbors can't peek
   const { isImpostor, word } = game.you;
   const impostorCard = shown && isImpostor;
+  const virtual = game.settings.mode === 'virtual' && game.turn !== null;
 
   return (
     <>
       <H1 onStage>Your secret</H1>
       <T size={18} color={colors.onStageSoft} style={{ marginBottom: 20 }}>
-        Tap the card to see it. Then take turns giving a one-word clue out loud.
+        {virtual
+          ? 'Tap the card to see it. When it’s your turn, type a one-word clue.'
+          : 'Tap the card to see it. Then take turns giving a one-word clue out loud.'}
       </T>
 
       <Pressable onPress={() => setShown(!shown)} accessibilityRole="button"
@@ -248,7 +276,14 @@ function Reveal({ game, hostName }: { game: GameState; hostName: string }) {
 
       <Panel>
         <H2>Round {game.round}</H2>
-        <PlayerList game={game} />
+        {virtual ? (
+          <>
+            <TurnList turn={game.turn!} youId={game.you.userId} />
+            <ClueBox game={game} busy={busy} onClue={onClue} onSkip={onSkip} />
+          </>
+        ) : (
+          <PlayerList game={game} />
+        )}
         <T size={15} color={colors.muted} style={{ marginTop: 12 }}>
           {game.you.isHost
             ? 'When everyone has given a clue, open the vote with the button below.'
@@ -277,6 +312,8 @@ function Voting({ game, busy, onVote }: {
       <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: 12, justifyContent: 'space-between', marginBottom: 20 }}>
         {others.map((p) => {
           const mine = game.you.vote === p.userId;
+          // Virtual mode: show what each player typed, to help you decide.
+          const t = game.turn?.order.find((x) => x.userId === p.userId);
           return (
             <Pressable key={p.userId} onPress={() => onVote(p.userId)} disabled={busy} style={{ width: '48%' }}
               accessibilityRole="button" accessibilityState={{ selected: mine, disabled: busy }}
@@ -286,6 +323,11 @@ function Voting({ game, busy, onVote }: {
                   style={mine ? { transform: [{ rotate: '-2deg' }, { translateY: -3 }] } : undefined}
                   innerStyle={{ minHeight: 96, padding: 14, justifyContent: 'space-between' }}>
                   <T weight="heavy" size={19} color={mine ? colors.paper : colors.ink}>{p.nickname}</T>
+                  {t && (
+                    <T weight="heavy" size={16} color={mine ? colors.paper : colors.ink}>
+                      {t.clue ? `“${t.clue}”` : t.skipped ? 'Skipped' : 'No clue'}
+                    </T>
+                  )}
                   <T weight="bold" size={13} color={mine ? colors.paper : colors.muted}>{mine ? 'Your vote' : 'Vote'}</T>
                 </Lifted>
               )}
@@ -308,9 +350,9 @@ function Voting({ game, busy, onVote }: {
 }
 
 // ---------- Results ----------
-function Results({ game, themes, busy, hostName, onTheme, onHints }: {
+function Results({ game, themes, busy, hostName, onTheme, onHints, onMode }: {
   game: GameState; themes: Theme[]; busy: boolean; hostName: string;
-  onTheme: (id: string) => void; onHints: (on: boolean) => void;
+  onTheme: (id: string) => void; onHints: (on: boolean) => void; onMode: (m: GameMode) => void;
 }) {
   const { colors } = useApp();
   const r = game.result!;
@@ -370,6 +412,7 @@ function Results({ game, themes, busy, hostName, onTheme, onHints }: {
                 <ThemePicker themes={themes} value={game.theme.id} onChange={onTheme} disabled={busy} />
               </View>
             )}
+            <ModeToggle mode={game.settings.mode} onChange={onMode} disabled={busy} />
             <HintToggle on={game.settings.hints} onChange={onHints} disabled={busy} />
             {!game.canStart && <T size={14} color={colors.muted}>Need at least {game.minPlayers} players for another round.</T>}
           </>
@@ -384,12 +427,13 @@ function Results({ game, themes, busy, hostName, onTheme, onHints }: {
   );
 }
 
-// Lets players (not just the host) know whether the impostor gets a hint.
+// Lets players (not just the host) see the host's settings.
 function HintsNote({ game }: { game: GameState }) {
   const { colors } = useApp();
   return (
     <T size={15} color={colors.muted} style={{ marginTop: 8 }}>
       Impostor hint: <T weight="heavy" size={15} color={colors.muted}>{game.settings.hints ? 'on' : 'off'}</T>
+      {' · '}Clues: <T weight="heavy" size={15} color={colors.muted}>{game.settings.mode === 'virtual' ? 'typed (virtual)' : 'out loud (in person)'}</T>
     </T>
   );
 }

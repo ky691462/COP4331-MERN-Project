@@ -76,13 +76,26 @@ export interface Theme {
 export interface ThemesResponse { themes: Theme[]; featured: string[] }
 export type GameStatus = 'lobby' | 'reveal' | 'voting' | 'results';
 export interface Player { userId: string; nickname: string; score: number; isHost: boolean; hasVoted?: boolean }
+// How clues are given: out loud in the same room, or typed in turn (virtual).
+export type GameMode = 'in-person' | 'virtual';
+// One line of the virtual-mode chat. "clue" = a turn's clue, "system" = a game note.
+export interface ChatMessage {
+  seq: number; kind: 'clue' | 'chat' | 'system'; userId: string | null; nickname: string | null;
+  text: string; round: number; at: string;
+}
+// Virtual mode: this round's random clue order and each player's clue.
+export interface TurnInfo {
+  currentUserId: string | null;
+  done: boolean;
+  order: { userId: string; nickname: string; clue: string | null; skipped: boolean; isCurrent: boolean }[];
+}
 export interface GameState {
   code: string;
   status: GameStatus;
   round: number;
   theme: Theme;
   hostId: string;
-  settings: { hints: boolean }; // host settings, everyone can see them
+  settings: { hints: boolean; mode: GameMode }; // host settings, everyone can see them
   minPlayers: number;
   maxPlayers: number;
   players: Player[];
@@ -91,6 +104,8 @@ export interface GameState {
     hint: string | null; // only the impostor gets one, and only when hints are on
     vote: string | null;
   };
+  turn: TurnInfo | null;     // virtual mode only
+  messages: ChatMessage[];   // virtual mode only (empty otherwise)
   canStart: boolean;
   result: null | {
     impostorId: string;
@@ -123,10 +138,14 @@ export const joinGame = (code: string, nickname: string) =>
 export const getGame = (code: string) => request<GameState>('GET', g(code));
 export const setGameTheme = (code: string, theme: string) =>
   request<GameState>('PUT', `${g(code)}/theme`, { theme });
-export const setGameSettings = (code: string, settings: { hints?: boolean }) =>
+export const setGameSettings = (code: string, settings: { hints?: boolean; mode?: GameMode }) =>
   request<GameState>('PUT', `${g(code)}/settings`, settings);
 export const startRound = (code: string) => request<GameState>('POST', `${g(code)}/start`);
 export const openVoting = (code: string) => request<GameState>('POST', `${g(code)}/voting`);
+// Virtual mode
+export const sendClue = (code: string, text: string) => request<GameState>('POST', `${g(code)}/clue`, { text });
+export const skipTurn = (code: string, userId: string) => request<GameState>('POST', `${g(code)}/skip`, { userId });
+export const sendChat = (code: string, text: string) => request<GameState>('POST', `${g(code)}/chat`, { text });
 export const castVote = (code: string, targetId: string) =>
   request<GameState>('POST', `${g(code)}/vote`, { targetId });
 export const finishVoting = (code: string) => request<GameState>('POST', `${g(code)}/finish`);

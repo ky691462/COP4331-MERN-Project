@@ -1,6 +1,6 @@
 import { useState, type ReactNode } from 'react';
 import {
-  ActivityIndicator, Pressable, ScrollView, StyleSheet, Text, TextInput, View,
+  ActivityIndicator, KeyboardAvoidingView, Platform, Pressable, ScrollView, StyleSheet, Text, TextInput, View,
   type StyleProp, type TextInputProps, type TextProps, type TextStyle, type ViewStyle,
 } from 'react-native';
 import { SafeAreaView, useSafeAreaInsets } from 'react-native-safe-area-context';
@@ -184,10 +184,13 @@ export function Screen({ children, top, edge = false, bottom }: {
   return (
     <SafeAreaView style={{ flex: 1, backgroundColor: colors.stage }} edges={['top', 'left', 'right']}>
       <HolidayDecor themeId={holiday} />
-      <ScrollView contentContainerStyle={edge ? styles.edge : styles.screen} keyboardShouldPersistTaps="handled">
-        {top}
-        {children}
-      </ScrollView>
+      {/* On iPhone, push the content up when the keyboard opens so text boxes (like the game chat) stay visible. */}
+      <KeyboardAvoidingView style={{ flex: 1 }} behavior={Platform.OS === 'ios' ? 'padding' : undefined}>
+        <ScrollView contentContainerStyle={edge ? styles.edge : styles.screen} keyboardShouldPersistTaps="handled">
+          {top}
+          {children}
+        </ScrollView>
+      </KeyboardAvoidingView>
       {bottom && (
         <View style={[styles.bottomBar, { paddingBottom: 12 + insets.bottom, backgroundColor: colors.stage, borderTopColor: colors.line }]}>
           <View style={styles.bottomInner}>{bottom}</View>
