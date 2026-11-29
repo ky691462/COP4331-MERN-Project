@@ -79,7 +79,7 @@ components:
             isHost: { type: boolean }
             isImpostor: { type: boolean }
             word: { type: string, nullable: true, example: Pumpkin, description: Null for the impostor }
-            hint: { type: string, nullable: true, example: Orange and round, description: Only for the impostor, and only when hints are on }
+            hint: { type: string, nullable: true, example: Orange and round, description: 'Only for the impostor, and only when hints are on' }
             vote: { type: string, nullable: true }
         turn:
           type: object
@@ -88,7 +88,7 @@ components:
           properties:
             started: { type: boolean, description: False while players are still looking at their words (turns wait for everyone's Ready) }
             pass: { type: integer, example: 1, description: Which pass of clues this is (the host can ask for another) }
-            currentUserId: { type: string, nullable: true, description: Whose turn it is (null before turns start, once everyone is done, or after the clue phase) }
+            currentUserId: { type: string, nullable: true, description: 'Whose turn it is (null before turns start, once everyone is done, or after the clue phase)' }
             done: { type: boolean, description: Everyone has given a clue or been skipped }
             order:
               type: array
@@ -98,7 +98,7 @@ components:
                   userId: { type: string }
                   nickname: { type: string, example: Ben }
                   clue: { type: string, nullable: true, example: Stripes, description: Clue in the current pass }
-                  earlier: { type: array, items: { type: string, nullable: true }, description: Clues from earlier passes, oldest first (null = skipped) }
+                  earlier: { type: array, items: { type: string, nullable: true }, description: 'Clues from earlier passes, oldest first (null = skipped)' }
                   ready: { type: boolean, description: Has tapped Ready after seeing their word }
                   skipped: { type: boolean }
                   isCurrent: { type: boolean }
@@ -108,7 +108,7 @@ components:
           items:
             type: object
             properties:
-              seq: { type: integer, example: 12, description: Counts up, one per line }
+              seq: { type: integer, example: 12, description: 'Counts up, one per line' }
               kind: { type: string, enum: [chat, system], description: 'chat = a player''s message, system = a game note' }
               userId: { type: string, nullable: true }
               nickname: { type: string, nullable: true }
@@ -476,7 +476,7 @@ paths:
             schema:
               type: object
               properties:
-                userId: { type: string, description: The player the host means to skip. If their turn is already over, nothing is skipped (409). }
+                userId: { type: string, description: 'The player the host means to skip. If their turn is already over, nothing is skipped (409).' }
       responses:
         '200': { $ref: '#/components/responses/Game' }
         '403': { $ref: '#/components/responses/Error' }
