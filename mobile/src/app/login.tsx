@@ -28,7 +28,7 @@ export default function LoginScreen() {
       router.replace('/home');
     } catch (err) {
       if (err instanceof ApiError && err.status === 403 && err.data.needsVerification) setUnverified(true);
-      else if (err instanceof ApiError && err.status === 401) setError("That email and password don't match an account. Check them and try again.");
+      else if (err instanceof ApiError && err.status === 401) router.push('/login-error');
       else setError(err instanceof Error ? err.message : 'Something went wrong. Please try again.');
     } finally {
       setBusy(false);
