@@ -10,11 +10,12 @@ import ConfirmDialog from '../components/ConfirmDialog';
 import ModeToggle from '../components/ModeToggle';
 import { ChatDrawer, ClueDialog, TurnBanner, TurnList } from '../components/VirtualRound';
 import {
-  ApiError, castVote, finishVoting, getThemes, leaveGame, openVoting, sendChat, sendClue, setGameSettings,
-  setGameTheme, skipTurn, startRound,
+  ApiError, anotherPass, castVote, finishVoting, getThemes, leaveGame, markReady, openVoting, sendChat, sendClue,
+  setGameSettings, setGameTheme, skipTurn, startClues, startRound,
   type GameMode, type GameState, type Theme,
 } from '../lib/api';
 import { useGame } from '../lib/useGame';
+import { allClues } from '../lib/clues';
 import { useHoliday } from '../lib/holiday';
 import { useIdleLogout } from '../lib/useIdleLogout';
 
@@ -135,7 +136,10 @@ function GamePage() {
             error={error && error.at === 'reveal' ? error.msg : null}
             onVote={() => act(() => openVoting(game.code))}
             onClue={(text) => act(() => sendClue(game.code, text))}
-            onSkip={(id) => act(() => skipTurn(game.code, id))} />
+            onSkip={(id) => act(() => skipTurn(game.code, id))}
+            onReady={() => act(() => markReady(game.code))}
+            onStartClues={() => act(() => startClues(game.code))}
+            onAgain={() => act(() => anotherPass(game.code))} />
         )}
         {game.status === 'voting' && (
           <Voting game={game} busy={busy}
@@ -225,12 +229,15 @@ function Lobby({ game, themes, busy, hostName, onTheme, onHints, onMode, onStart
 
 // ---------- Reveal: see your word, give clues ----------
 // In person: clues are said out loud. Virtual: players type them in turn.
-function Reveal({ game, busy, hostName, error, onVote, onClue, onSkip }: {
+function Reveal({ game, busy, hostName, error, onVote, onClue, onSkip, onReady, onStartClues, onAgain }: {
   game: GameState; busy: boolean; hostName: string; error: string | null; onVote: () => void;
   onClue: (text: string) => Promise<boolean>; onSkip: (userId: string) => void;
+  onReady: () => void; onStartClues: () => void; onAgain: () => void;
 }) {
   // Hidden by default so people next to you can't peek.
   const [shown, setShown] = useState(false);
+  // Virtual: you can tap Ready only after you've looked at your card once.
+  const [seen, setSeen] = useState(false);
   const { isImpostor, word } = game.you;
   const virtual = game.settings.mode === 'virtual' && game.turn !== null;
   // Virtual: the vote opens only once everyone has given a clue (or was skipped).
@@ -252,7 +259,8 @@ function Reveal({ game, busy, hostName, error, onVote, onClue, onSkip }: {
 
       {virtual && (
         <>
-          <TurnBanner game={game} onOpenClue={() => setHiddenFor(null)} />
+          <TurnBanner game={game} seen={seen} busy={busy} onReady={onReady} onStartClues={onStartClues}
+            onOpenClue={() => setHiddenFor(null)} />
           <ClueDialog game={game} open={clueOpen} busy={busy} error={clueOpen ? error : null}
             onClose={() => setHiddenFor(game.round)} onClue={onClue} />
         </>
@@ -260,7 +268,7 @@ function Reveal({ game, busy, hostName, error, onVote, onClue, onSkip }: {
 
       <div className="reveal">
         <button type="button" className={`word-card ${shown ? 'is-shown' : ''} ${shown && isImpostor ? 'is-impostor' : ''}`}
-          onClick={() => setShown(!shown)} aria-pressed={shown}
+          onClick={() => { setShown(!shown); setSeen(true); }} aria-pressed={shown}
           aria-label={shown ? 'Hide your word' : 'Show your word'}>
           {!shown && <span className="word-back">Tap to reveal</span>}
           {shown && !isImpostor && (
@@ -286,7 +294,10 @@ function Reveal({ game, busy, hostName, error, onVote, onClue, onSkip }: {
         </button>
 
         <section className="panel panel-join reveal-side" aria-labelledby="round-title">
-          <h2 id="round-title">{virtual ? `Round ${game.round} clues` : `Round ${game.round}`}</h2>
+          <h2 id="round-title">
+            {virtual ? `Round ${game.round} clues` : `Round ${game.round}`}
+            {virtual && game.turn!.pass > 1 && <span className="count">clue round {game.turn!.pass}</span>}
+          </h2>
           {virtual ? (
             <>
               <TurnList turn={game.turn!} youId={game.you.userId} />
@@ -297,6 +308,12 @@ function Reveal({ game, busy, hostName, error, onVote, onClue, onSkip }: {
                   Skip {up.nickname}
                 </button>
               )}
+              {/* After every turn the host can ask for one more pass of clues. */}
+              {game.you.isHost && cluesDone && (
+                <button type="button" className="btn btn-secondary btn-small skip-btn" disabled={busy} onClick={onAgain}>
+                  Another round of clues
+                </button>
+              )}
             </>
           ) : (
             <PlayerList game={game} />
@@ -304,7 +321,7 @@ function Reveal({ game, busy, hostName, error, onVote, onClue, onSkip }: {
           {game.you.isHost ? (
             <ActionBar>
               <button type="button" className="btn btn-primary" onClick={onVote} disabled={busy || !cluesDone}>
-                {cluesDone ? 'Everyone’s given a clue: vote' : 'Waiting for clues…'}
+                {!cluesDone ? 'Waiting for clues…' : virtual ? 'Ready to vote' : 'Everyone’s given a clue: vote'}
               </button>
             </ActionBar>
           ) : (
@@ -340,7 +357,7 @@ function Voting({ game, busy, onVote, onFinish }: {
               <button type="button" className={`vote-card ${mine ? 'is-mine' : ''}`} disabled={busy}
                 aria-pressed={mine} onClick={() => onVote(p.userId)}>
                 <span className="vote-name">{p.nickname}</span>
-                {t && <span className="vote-clue">{t.clue ? `“${t.clue}”` : t.skipped ? 'Skipped' : 'No clue'}</span>}
+                {t && <span className="vote-clue">{allClues(t).join(' · ') || 'No clue'}</span>}
                 <span className="vote-state">{mine ? 'Your vote' : 'Vote'}</span>
               </button>
             </li>

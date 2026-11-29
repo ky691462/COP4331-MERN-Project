@@ -676,3 +676,5 @@ body { transition: background-color 300ms ease; }
   .app:has(.action-bar) .chat-fab { bottom: calc(5.5rem + env(safe-area-inset-bottom)); }
   .send-row .btn { padding-left: 0.9rem; padding-right: 0.9rem; }
 }
+.turn-earlier { font-weight: 600; color: var(--muted); }
+.turn-banner .btn-secondary { background: var(--paper); color: var(--ink); }

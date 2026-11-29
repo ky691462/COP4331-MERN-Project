@@ -121,9 +121,16 @@ export interface ChatMessage {
 
 // Virtual mode: this round's random clue order and each player's clue.
 export interface TurnInfo {
+  started: boolean;   // false while players are still looking at their words
+  pass: number;       // which pass of clues (the host can ask for another)
   currentUserId: string | null;
   done: boolean;
-  order: { userId: string; nickname: string; clue: string | null; skipped: boolean; isCurrent: boolean }[];
+  order: {
+    userId: string; nickname: string;
+    clue: string | null; skipped: boolean;  // this pass
+    earlier: (string | null)[];             // earlier passes (null = skipped)
+    ready: boolean; isCurrent: boolean;
+  }[];
 }
 
 export interface GameState {
@@ -207,6 +214,15 @@ export const openVoting = (code: string) =>
   request<GameState>('POST', `/api/games/${encodeURIComponent(code)}/voting`);
 
 // Virtual mode
+export const markReady = (code: string) =>
+  request<GameState>('POST', `/api/games/${encodeURIComponent(code)}/ready`);
+
+export const startClues = (code: string) =>
+  request<GameState>('POST', `/api/games/${encodeURIComponent(code)}/clues/start`);
+
+export const anotherPass = (code: string) =>
+  request<GameState>('POST', `/api/games/${encodeURIComponent(code)}/clues/again`);
+
 export const sendClue = (code: string, text: string) =>
   request<GameState>('POST', `/api/games/${encodeURIComponent(code)}/clue`, { text });
 

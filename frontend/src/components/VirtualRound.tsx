@@ -1,7 +1,9 @@
 // ---------------------------------------------------------------------------
 // Virtual mode pieces for the game page:
-//  - TurnBanner: whose turn it is ("Ana is entering their clue…")
-//  - TurnList:   this round's clue list, in the random turn order
+//  - TurnBanner: the Ready check, then whose turn it is ("Ana is entering
+//                their clue…"), then "All clues are in"
+//  - TurnList:   this round's clue list, in the random turn order (with the
+//                clues from earlier passes when the host asked for more)
 //  - ClueDialog: the pop-up that asks for your clue when it's your turn
 //  - ChatDrawer: free chat in a side panel you open with the Chat button
 // The server decides whose turn it is; these only show it and send actions.
@@ -17,15 +19,46 @@ const CHAT_MAX = 200;
 type Send = (text: string) => Promise<boolean>;
 
 // ---------- Whose turn it is ----------
-export function TurnBanner({ game, onOpenClue }: { game: GameState; onOpenClue: () => void }) {
+// Three stages: everyone looks at their word and taps Ready -> turns, one
+// player at a time -> all clues in (the host picks: vote or another pass).
+export function TurnBanner({ game, seen, busy, onReady, onStartClues, onOpenClue }: {
+  game: GameState; seen: boolean; busy: boolean;
+  onReady: () => void; onStartClues: () => void; onOpenClue: () => void;
+}) {
   const turn = game.turn;
   if (!turn) return null;
   const up = turn.order.find((t) => t.isCurrent);
   const mine = turn.currentUserId === game.you.userId;
 
   let body;
-  if (turn.done) {
-    body = <><strong>All clues are in.</strong> {game.you.isHost ? 'Open the vote when everyone’s ready.' : 'The host opens the vote next.'}</>;
+  if (!turn.started) {
+    const readyCount = turn.order.filter((t) => t.ready).length;
+    const meReady = turn.order.find((t) => t.userId === game.you.userId)?.ready;
+    body = (
+      <>
+        <span>
+          {meReady
+            ? <><strong>You’re ready.</strong> Waiting for the others to see their words</>
+            : <><strong>Look at your word</strong>, then tap Ready. Turns start when everyone is ready</>}
+          {' '}({readyCount} of {turn.order.length})
+        </span>
+        {!meReady && (
+          <button type="button" className="btn btn-primary btn-small" onClick={onReady} disabled={busy || !seen}
+            title={seen ? undefined : 'Tap your card first'}>
+            {seen ? 'Ready' : 'Tap your card first'}
+          </button>
+        )}
+        {game.you.isHost && (
+          <button type="button" className="btn btn-secondary btn-small" onClick={onStartClues} disabled={busy}>
+            Start clues now
+          </button>
+        )}
+      </>
+    );
+  } else if (turn.done) {
+    body = <><strong>All clues are in.</strong> {game.you.isHost
+      ? 'Open the vote, or ask for another round of clues.'
+      : 'The host picks next: vote, or another round of clues.'}</>;
   } else if (mine) {
     body = (
       <>
@@ -44,16 +77,26 @@ export function TurnBanner({ game, onOpenClue }: { game: GameState; onOpenClue: 
 export function TurnList({ turn, youId }: { turn: TurnInfo; youId: string }) {
   return (
     <ol className="turns" aria-label="Clues in turn order">
-      {turn.order.map((t) => (
-        <li key={t.userId} className={t.isCurrent ? 'is-current' : t.skipped ? 'is-skipped' : t.clue ? 'has-clue' : ''}>
-          <span className="turn-name">
-            {t.nickname}{t.userId === youId && <span className="turn-you"> (you)</span>}
-          </span>
-          <span className="turn-clue">
-            {t.clue ? `“${t.clue}”` : t.skipped ? 'Skipped' : t.isCurrent ? 'Entering…' : 'Waiting'}
-          </span>
-        </li>
-      ))}
+      {turn.order.map((t) => {
+        const earlier = t.earlier.map((c) => (c ? `“${c}”` : '—')).join(' · ');
+        let now;
+        if (!turn.started) now = t.ready ? 'Ready ✓' : 'Looking…';
+        else if (t.clue) now = `“${t.clue}”`;
+        else if (t.skipped) now = 'Skipped';
+        else if (t.isCurrent) now = 'Entering…';
+        else now = turn.done ? '—' : 'Waiting';
+        return (
+          <li key={t.userId} className={t.isCurrent ? 'is-current' : t.skipped ? 'is-skipped' : t.clue ? 'has-clue' : ''}>
+            <span className="turn-name">
+              {t.nickname}{t.userId === youId && <span className="turn-you"> (you)</span>}
+            </span>
+            <span className="turn-clue">
+              {earlier && <span className="turn-earlier">{earlier} · </span>}
+              {now}
+            </span>
+          </li>
+        );
+      })}
     </ol>
   );
 }
