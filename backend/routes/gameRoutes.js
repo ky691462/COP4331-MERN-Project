@@ -4,7 +4,7 @@ const requireAuth = require('../middleware/auth');
 
 const {
     listThemes, createGame, joinGame, getGame, setTheme, updateSettings,
-    startRound, openVoting, castVote, finishVoting, leaveGame
+    startRound, openVoting, giveClue, skipTurn, sendChat, castVote, finishVoting, leaveGame
 } = require('../controllers/gameController');
 
 // Word themes (no login needed so the home page can show them)
@@ -18,6 +18,10 @@ router.put('/games/:code/theme', requireAuth, setTheme);
 router.put('/games/:code/settings', requireAuth, updateSettings);
 router.post('/games/:code/start', requireAuth, startRound);
 router.post('/games/:code/voting', requireAuth, openVoting);
+// Virtual mode: type your clue on your turn, host skips a silent player, free chat
+router.post('/games/:code/clue', requireAuth, giveClue);
+router.post('/games/:code/skip', requireAuth, skipTurn);
+router.post('/games/:code/chat', requireAuth, sendChat);
 router.post('/games/:code/vote', requireAuth, castVote);
 router.post('/games/:code/finish', requireAuth, finishVoting);
 router.post('/games/:code/leave', requireAuth, leaveGame);

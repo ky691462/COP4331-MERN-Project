@@ -270,3 +270,174 @@ describe('a full game', () => {
         await request(app).get(`/api/games/${code}`).set(as(ana)).expect(404);
     });
 });
+
+describe('virtual mode', () => {
+    let host, p1, p2, p3, code;
+    const get = (u) => request(app).get(`/api/games/${code}`).set(as(u)).expect(200).then((r) => r.body);
+    const users = () => [host, p1, p2, p3];
+    const byId = (id) => users().find((u) => u.id === id);
+
+    before(async () => {
+        host = await signUp('Vera');
+        p1 = await signUp('Wes');
+        p2 = await signUp('Xan');
+        p3 = await signUp('Yui');
+        const res = await request(app).post('/api/games').set(as(host))
+            .send({ theme: 'animals', nickname: 'Vera' }).expect(201);
+        code = res.body.code;
+        for (const [u, nickname] of [[p1, 'Wes'], [p2, 'Xan']]) {
+            await request(app).post('/api/games/join').set(as(u)).send({ code, nickname }).expect(200);
+        }
+    });
+
+    test('games start in person, with no chat', async () => {
+        const g = await get(host);
+        assert.equal(g.settings.mode, 'in-person');
+        assert.deepEqual(g.messages, []);
+        assert.equal(g.turn, null);
+        await request(app).post(`/api/games/${code}/chat`).set(as(p1)).send({ text: 'hi' }).expect(409);
+    });
+
+    test('mode setting: host only, valid values only', async () => {
+        await request(app).put(`/api/games/${code}/settings`).set(as(p1)).send({ mode: 'virtual' }).expect(403);
+        await request(app).put(`/api/games/${code}/settings`).set(as(host)).send({ mode: 'online' }).expect(400);
+        const res = await request(app).put(`/api/games/${code}/settings`).set(as(host))
+            .send({ mode: 'virtual' }).expect(200);
+        assert.equal(res.body.settings.mode, 'virtual');
+        assert.equal(res.body.settings.hints, true); // other settings untouched
+    });
+
+    test('free chat works in the lobby, and text is checked', async () => {
+        await request(app).post(`/api/games/${code}/chat`).set(as(p1)).send({ text: '   ' }).expect(400);
+        await request(app).post(`/api/games/${code}/chat`).set(as(p1)).send({ text: 'x'.repeat(201) }).expect(400);
+        const res = await request(app).post(`/api/games/${code}/chat`).set(as(p1))
+            .send({ text: '  hello\n everyone ' }).expect(200);
+        const last = res.body.messages.at(-1);
+        assert.equal(last.kind, 'chat');
+        assert.equal(last.nickname, 'Wes');
+        assert.equal(last.text, 'hello everyone');
+        await request(app).post(`/api/games/${code}/chat`).set(as(p3)).send({ text: 'let me in' }).expect(403);
+    });
+
+    let order, word, impostorId;
+    test('starting a round deals a random turn order with everyone in it once', async () => {
+        const res = await request(app).post(`/api/games/${code}/start`).set(as(host)).expect(200);
+        order = res.body.turn.order.map((t) => t.userId);
+        assert.equal(order.length, 3);
+        assert.deepEqual([...order].sort(), [host.id, p1.id, p2.id].sort());
+        assert.equal(res.body.turn.currentUserId, order[0]);
+        assert.equal(res.body.turn.done, false);
+        assert.ok(res.body.turn.order[0].isCurrent);
+        assert.equal(res.body.messages.at(-1).kind, 'system');
+
+        const views = await Promise.all([host, p1, p2].map(get));
+        word = views.find((v) => !v.you.isImpostor).you.word;
+        impostorId = views.find((v) => v.you.isImpostor).you.userId;
+        // Nothing secret ends up in the chat.
+        views.forEach((v) => v.messages.forEach((m) => assert.ok(!m.text.includes(word))));
+    });
+
+    test('only the player whose turn it is can give a clue', async () => {
+        const notUp = byId(order[1]);
+        await request(app).post(`/api/games/${code}/clue`).set(as(notUp)).send({ text: 'fur' }).expect(409);
+    });
+
+    test('a player who knows the word cannot type it as their clue', async () => {
+        const first = byId(order[0]);
+        if (first.id === impostorId) return; // the impostor is never told what the word is
+        const res = await request(app).post(`/api/games/${code}/clue`).set(as(first))
+            .send({ text: `big ${word.toUpperCase()}` }).expect(400);
+        assert.match(res.body.message, /secret word/);
+    });
+
+    test('the host cannot open the vote until every turn is done', async () => {
+        await request(app).post(`/api/games/${code}/voting`).set(as(host)).expect(409);
+    });
+
+    test('a clue moves the turn on and shows up in the chat', async () => {
+        const first = byId(order[0]);
+        const res = await request(app).post(`/api/games/${code}/clue`).set(as(first))
+            .send({ text: 'Wild' }).expect(200);
+        assert.equal(res.body.turn.order[0].clue, 'Wild');
+        assert.equal(res.body.turn.currentUserId, order[1]);
+        const clue = res.body.messages.find((m) => m.kind === 'clue');
+        assert.equal(clue.text, 'Wild');
+        assert.equal(clue.userId, first.id);
+        // seq numbers only go up
+        const seqs = res.body.messages.map((m) => m.seq);
+        assert.deepEqual(seqs, [...seqs].sort((a, b) => a - b));
+        // a second clue from the same player is refused
+        await request(app).post(`/api/games/${code}/clue`).set(as(first)).send({ text: 'Again' }).expect(409);
+    });
+
+    test('host can skip a silent player, and a stale skip is refused', async () => {
+        await request(app).post(`/api/games/${code}/skip`).set(as(p1)).send({ userId: order[1] }).expect(403);
+        const res = await request(app).post(`/api/games/${code}/skip`).set(as(host))
+            .send({ userId: order[1] }).expect(200);
+        assert.equal(res.body.turn.order[1].skipped, true);
+        assert.equal(res.body.turn.currentUserId, order[2]);
+        // A second tap on the same "Skip" button doesn't skip the next player too.
+        await request(app).post(`/api/games/${code}/skip`).set(as(host)).send({ userId: order[1] }).expect(409);
+    });
+
+    test('after the last clue the host opens the vote, and the clues stay visible', async () => {
+        const last = byId(order[2]);
+        const res = await request(app).post(`/api/games/${code}/clue`).set(as(last))
+            .send({ text: 'Stripes' }).expect(200);
+        assert.equal(res.body.turn.done, true);
+        assert.equal(res.body.turn.currentUserId, null);
+        await request(app).post(`/api/games/${code}/skip`).set(as(host)).send({}).expect(409);
+
+        const voting = await request(app).post(`/api/games/${code}/voting`).set(as(host)).expect(200);
+        assert.equal(voting.body.status, 'voting');
+        assert.deepEqual(voting.body.turn.order.map((t) => t.clue), ['Wild', null, 'Stripes']);
+        assert.equal(voting.body.turn.order.some((t) => t.isCurrent), false);
+        await request(app).post(`/api/games/${code}/chat`).set(as(p2)).send({ text: 'sus' }).expect(200);
+        await request(app).post(`/api/games/${code}/finish`).set(as(host)).expect(200);
+    });
+
+    test('someone leaving mid-round is taken out of the turn order', async () => {
+        await request(app).post('/api/games/join').set(as(p3)).send({ code, nickname: 'Yui' }).expect(200);
+        const start = await request(app).post(`/api/games/${code}/start`).set(as(host)).expect(200);
+        const turns = start.body.turn.order.map((t) => t.userId);
+        assert.equal(turns.length, 4);
+
+        // Whoever is up first gives a clue, then whoever is up next leaves.
+        await request(app).post(`/api/games/${code}/clue`).set(as(byId(turns[0]))).send({ text: 'hmm' });
+        const g = await get(host);
+        const leaving = byId(g.turn.currentUserId);
+        const viewer = users().find((u) => u !== leaving && u.id !== leaving.id);
+        await request(app).post(`/api/games/${code}/leave`).set(as(leaving)).expect(200);
+
+        const after = await get(viewer);
+        if (after.status === 'reveal') {
+            assert.equal(after.turn.order.length, 3);
+            assert.ok(!after.turn.order.some((t) => t.userId === leaving.id));
+            assert.equal(after.turn.currentUserId, turns[2]); // the next player is up
+        } else {
+            assert.equal(after.status, 'lobby'); // the impostor left, so the round ended
+            assert.equal(after.turn, null);
+        }
+        assert.match(after.messages.at(-1).text, /left the game/);
+    });
+
+    test('switching back to in person hides the chat', async () => {
+        // Use whoever is still in the game and is host now.
+        const member = await Promise.all(users().map((u) =>
+            request(app).get(`/api/games/${code}`).set(as(u)))).then((rs) => rs.find((r) => r.status === 200).body);
+        const hostNow = byId(member.hostId);
+        let state = await get(hostNow);
+        if (state.status === 'reveal') {
+            // Skip the remaining turns and end the round, so settings can change.
+            while (!state.turn.done) {
+                state = (await request(app).post(`/api/games/${code}/skip`).set(as(hostNow)).send({}).expect(200)).body;
+            }
+            await request(app).post(`/api/games/${code}/voting`).set(as(hostNow)).expect(200);
+            await request(app).post(`/api/games/${code}/finish`).set(as(hostNow)).expect(200);
+        }
+        const res = await request(app).put(`/api/games/${code}/settings`).set(as(hostNow))
+            .send({ mode: 'in-person' }).expect(200);
+        assert.equal(res.body.settings.mode, 'in-person');
+        assert.deepEqual(res.body.messages, []);
+    });
+});

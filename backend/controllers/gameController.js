@@ -8,6 +8,10 @@ const MIN_PLAYERS = 3;
 const MAX_PLAYERS = 12;
 const CODE_LETTERS = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789'; // no 0/O or 1/I mix-ups
 const CODE_LENGTH = 5;
+const MODES = ['in-person', 'virtual'];
+const MAX_MESSAGES = 100; // chat lines kept per game (older ones drop off)
+const CLUE_MAX = 40;      // a clue is a word or a short phrase
+const CHAT_MAX = 200;
 
 class HttpError extends Error {
     constructor(status, message) {
@@ -25,6 +29,24 @@ const makeCode = () => {
     return code;
 };
 
+// Fisher-Yates shuffle with a secure random source: every turn order is equally likely.
+const shuffle = (list) => {
+    const copy = [...list];
+    for (let i = copy.length - 1; i > 0; i--) {
+        const j = crypto.randomInt(i + 1);
+        [copy[i], copy[j]] = [copy[j], copy[i]];
+    }
+    return copy;
+};
+
+// Trim typed text and check its length. Line breaks become spaces.
+const cleanText = (text, max, what) => {
+    const clean = typeof text === 'string' ? text.replace(/\s+/g, ' ').trim() : '';
+    if (!clean) throw new HttpError(400, `Please type a ${what}.`);
+    if (clean.length > max) throw new HttpError(400, `A ${what} can be at most ${max} characters.`);
+    return clean;
+};
+
 const cleanNickname = async (nickname, userId) => {
     let name = typeof nickname === 'string' ? nickname.trim() : '';
     if (!name) {
@@ -37,6 +59,36 @@ const cleanNickname = async (nickname, userId) => {
 };
 
 const findPlayer = (game, userId) => game.players.find((p) => sameId(p.userId, userId));
+
+// ---- Virtual mode helpers ----
+const isVirtual = (game) => game.mode === 'virtual';
+
+// Add a line to the chat. player = who said it (null for a game note).
+const addMessage = (game, kind, player, text) => {
+    game.messageSeq += 1;
+    game.messages.push({
+        seq: game.messageSeq,
+        kind,
+        userId: player ? player.userId : null,
+        nickname: player ? player.nickname : null,
+        text,
+        round: game.round
+    });
+    if (game.messages.length > MAX_MESSAGES) {
+        game.messages = game.messages.slice(-MAX_MESSAGES);
+    }
+};
+
+// The turn that's up now, or null when every player has had a turn.
+const currentTurn = (game) => game.turns[game.turnIndex] || null;
+const cluesDone = (game) => game.turnIndex >= game.turns.length;
+
+const nextTurnNote = (game) => {
+    const turn = currentTurn(game);
+    if (!turn) return 'Everyone has given a clue. Discuss, then the host opens the vote.';
+    const p = findPlayer(game, turn.userId);
+    return `${p ? p.nickname : 'Someone'}'s turn.`;
+};
 
 const requireMember = (game, userId) => {
     const player = findPlayer(game, userId);
@@ -110,6 +162,8 @@ const resetRound = (game) => {
     game.word = null;
     game.hint = null;
     game.impostorId = null;
+    game.turns = [];
+    game.turnIndex = 0;
     game.players.forEach((p) => { p.vote = null; });
 };
 
@@ -145,6 +199,24 @@ const viewFor = (game, userId) => {
         };
     }
 
+    // Virtual mode: the turn order with each player's clue. Shown during the
+    // round and the results, so the voting screen can list the clues.
+    let turn = null;
+    if (isVirtual(game) && game.status !== 'lobby' && game.turns.length > 0) {
+        const up = game.status === 'reveal' ? currentTurn(game) : null;
+        turn = {
+            currentUserId: up ? up.userId : null,
+            done: cluesDone(game),
+            order: game.turns.map((t, i) => ({
+                userId: t.userId,
+                nickname: nameOf(t.userId),
+                clue: t.clue,
+                skipped: t.skipped,
+                isCurrent: game.status === 'reveal' && i === game.turnIndex
+            }))
+        };
+    }
+
     return {
         code: game.code,
         status: game.status,
@@ -153,7 +225,7 @@ const viewFor = (game, userId) => {
         hostId: game.hostId,
         // Settings the host controls. Everyone can see them, so the players know
         // whether the impostor got a hint this round.
-        settings: { hints: game.hintsEnabled },
+        settings: { hints: game.hintsEnabled, mode: game.mode },
         minPlayers: MIN_PLAYERS,
         maxPlayers: MAX_PLAYERS,
         players: game.players.map((p) => ({
@@ -174,6 +246,15 @@ const viewFor = (game, userId) => {
             hint: isImpostor && game.hintsEnabled ? game.hint : null,
             vote: game.status === 'voting' || game.status === 'results' ? me.vote : null
         },
+        turn,
+        // The chat (virtual mode only). Everyone sees the same lines; nothing
+        // secret is ever put in it.
+        messages: isVirtual(game)
+            ? game.messages.map((m) => ({
+                seq: m.seq, kind: m.kind, userId: m.userId, nickname: m.nickname,
+                text: m.text, round: m.round, at: m.at
+            }))
+            : [],
         canStart: isHost && ['lobby', 'results'].includes(game.status) && game.players.length >= MIN_PLAYERS,
         result,
         updatedAt: game.updatedAt
@@ -262,17 +343,24 @@ const setTheme = handle(async (req, res) => {
     res.json(viewFor(game, req.userId));
 });
 
-// PUT /api/games/:code/settings  { hints }   (host, between rounds)
+// PUT /api/games/:code/settings  { hints, mode }   (host, between rounds)
 // Only the fields that are sent are changed.
 const updateSettings = handle(async (req, res) => {
-    const { hints } = req.body;
+    const { hints, mode } = req.body;
     if (hints !== undefined && typeof hints !== 'boolean') {
         throw new HttpError(400, 'hints must be true or false.');
+    }
+    if (mode !== undefined && !MODES.includes(mode)) {
+        throw new HttpError(400, 'mode must be "in-person" or "virtual".');
     }
     const game = await mutate(req.params.code, (g) => {
         requireHost(g, req.userId);
         requireStatus(g, 'lobby', 'results');
         if (hints !== undefined) g.hintsEnabled = hints;
+        if (mode !== undefined && mode !== g.mode) {
+            g.mode = mode;
+            if (mode === 'virtual') addMessage(g, 'system', null, 'The host switched to virtual mode. Chat is open.');
+        }
     });
     res.json(viewFor(game, req.userId));
 });
@@ -302,6 +390,11 @@ const startRound = handle(async (req, res) => {
         g.lastResult = null;
         g.round += 1;
         g.status = 'reveal';
+
+        // Virtual mode: deal a random turn order for typing clues.
+        g.turns = isVirtual(g) ? shuffle(g.players).map((p) => ({ userId: p.userId })) : [];
+        g.turnIndex = 0;
+        if (isVirtual(g)) addMessage(g, 'system', null, `Round ${g.round} started. ${nextTurnNote(g)}`);
     });
     res.json(viewFor(game, req.userId));
 });
@@ -311,7 +404,66 @@ const openVoting = handle(async (req, res) => {
     const game = await mutate(req.params.code, (g) => {
         requireHost(g, req.userId);
         requireStatus(g, 'reveal');
+        if (isVirtual(g) && !cluesDone(g)) {
+            throw new HttpError(409, "Not everyone has given a clue yet. Wait, or skip whoever isn't answering.");
+        }
         g.status = 'voting';
+        if (isVirtual(g)) addMessage(g, 'system', null, 'Voting is open.');
+    });
+    res.json(viewFor(game, req.userId));
+});
+
+// POST /api/games/:code/clue  { text }   (virtual mode, the player whose turn it is)
+const giveClue = handle(async (req, res) => {
+    const text = cleanText(req.body.text, CLUE_MAX, 'clue');
+    const game = await mutate(req.params.code, (g) => {
+        const me = requireMember(g, req.userId);
+        requireStatus(g, 'reveal');
+        if (!isVirtual(g)) throw new HttpError(409, 'Clues are given out loud in this game.');
+        const turn = currentTurn(g);
+        if (!turn || !sameId(turn.userId, req.userId)) throw new HttpError(409, "It's not your turn.");
+        // Players who know the word can't just type it. The impostor is never
+        // told "that's the word", or they could find it by guessing.
+        const isImpostor = sameId(g.impostorId, req.userId);
+        if (!isImpostor && text.toLowerCase().includes(g.word.toLowerCase())) {
+            throw new HttpError(400, "Your clue can't contain the secret word.");
+        }
+        turn.clue = text;
+        g.turnIndex += 1;
+        addMessage(g, 'clue', me, text);
+        addMessage(g, 'system', null, nextTurnNote(g));
+    });
+    res.json(viewFor(game, req.userId));
+});
+
+// POST /api/games/:code/skip  { userId }   (host, virtual mode)
+// Skips a player who isn't answering. userId is the player the host saw on
+// their screen, so two quick taps can't skip two people.
+const skipTurn = handle(async (req, res) => {
+    const game = await mutate(req.params.code, (g) => {
+        requireHost(g, req.userId);
+        requireStatus(g, 'reveal');
+        if (!isVirtual(g)) throw new HttpError(409, 'There are no turns to skip in this game.');
+        const turn = currentTurn(g);
+        if (!turn) throw new HttpError(409, 'Everyone has already had a turn.');
+        if (req.body.userId && !sameId(turn.userId, req.body.userId)) {
+            throw new HttpError(409, 'That player already had their turn.');
+        }
+        turn.skipped = true;
+        g.turnIndex += 1;
+        const p = findPlayer(g, turn.userId);
+        addMessage(g, 'system', null, `${p ? p.nickname : 'A player'} was skipped. ${nextTurnNote(g)}`);
+    });
+    res.json(viewFor(game, req.userId));
+});
+
+// POST /api/games/:code/chat  { text }   (any player, virtual mode, any time)
+const sendChat = handle(async (req, res) => {
+    const text = cleanText(req.body.text, CHAT_MAX, 'message');
+    const game = await mutate(req.params.code, (g) => {
+        const me = requireMember(g, req.userId);
+        if (!isVirtual(g)) throw new HttpError(409, 'Chat is only on in virtual mode.');
+        addMessage(g, 'chat', me, text);
     });
     res.json(viewFor(game, req.userId));
 });
@@ -343,8 +495,16 @@ const finishVoting = handle(async (req, res) => {
 // POST /api/games/:code/leave
 const leaveGame = handle(async (req, res) => {
     const game = await mutate(req.params.code, async (g) => {
-        requireMember(g, req.userId);
+        const me = requireMember(g, req.userId);
         g.players = g.players.filter((p) => !sameId(p.userId, req.userId));
+
+        // Virtual mode: take them out of the turn order. If their turn was
+        // already over, everyone after them moves up one place.
+        const at = g.turns.findIndex((t) => sameId(t.userId, req.userId));
+        if (at !== -1) {
+            g.turns.splice(at, 1);
+            if (at < g.turnIndex) g.turnIndex -= 1;
+        }
 
         if (g.players.length === 0) {
             await Game.deleteOne({ _id: g._id });
@@ -361,11 +521,19 @@ const leaveGame = handle(async (req, res) => {
         } else if (g.status === 'voting' && allVoted(g)) {
             finishRound(g);
         }
+
+        // Virtual mode: tell the chat. If it was their turn, say who's up now.
+        if (isVirtual(g)) {
+            let note = `${me.nickname} left the game.`;
+            if (inRound && g.status === 'lobby') note += ' The round was stopped.';
+            else if (g.status === 'reveal' && at === g.turnIndex) note += ` ${nextTurnNote(g)}`;
+            addMessage(g, 'system', null, note);
+        }
     });
     res.json({ message: game ? 'You left the game.' : 'You left, and the empty game was closed.' });
 });
 
 module.exports = {
     listThemes, createGame, joinGame, getGame, setTheme, updateSettings,
-    startRound, openVoting, castVote, finishVoting, leaveGame
+    startRound, openVoting, giveClue, skipTurn, sendChat, castVote, finishVoting, leaveGame
 };

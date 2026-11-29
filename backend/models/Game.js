@@ -9,6 +9,26 @@ const playerSchema = new mongoose.Schema({
     joinedAt: { type: Date, default: Date.now }
 }, { _id: false });
 
+// One line in the game's chat (virtual mode). "clue" = a player's turn clue,
+// "chat" = free discussion, "system" = a note from the game (round started,
+// someone was skipped...). `seq` counts up so the screens can tell new lines apart.
+const messageSchema = new mongoose.Schema({
+    seq: { type: Number, required: true },
+    kind: { type: String, enum: ['clue', 'chat', 'system'], required: true },
+    userId: { type: mongoose.Schema.Types.ObjectId, default: null },
+    nickname: { type: String, default: null },
+    text: { type: String, required: true, maxlength: 200 },
+    round: { type: Number, default: 0 },
+    at: { type: Date, default: Date.now }
+}, { _id: false });
+
+// Virtual mode: one player's turn to give a clue this round.
+const turnSchema = new mongoose.Schema({
+    userId: { type: mongoose.Schema.Types.ObjectId, required: true },
+    clue: { type: String, default: null },   // what they typed
+    skipped: { type: Boolean, default: false } // the host skipped them
+}, { _id: false });
+
 const resultSchema = new mongoose.Schema({
     impostorId: mongoose.Schema.Types.ObjectId,
     word: String,
@@ -23,7 +43,8 @@ const gameSchema = new mongoose.Schema({
     code: { type: String, required: true, unique: true, uppercase: true },
     hostId: { type: mongoose.Schema.Types.ObjectId, ref: 'User', required: true },
     theme: { type: String, required: true },
-    // lobby -> reveal (everyone sees their word, clues are given out loud)
+    // lobby -> reveal (everyone sees their word and gives a clue: out loud,
+    //                 or typed on their turn in virtual mode)
     //       -> voting -> results -> (next round) reveal ...
     status: {
         type: String,
@@ -36,6 +57,16 @@ const gameSchema = new mongoose.Schema({
     hint: { type: String, default: null },
     // Host setting: give the impostor a hint each round. Changed between rounds.
     hintsEnabled: { type: Boolean, default: true },
+    // Host setting: "in-person" (clues out loud) or "virtual" (players type
+    // their clue on their turn and it shows up in the chat). Changed between rounds.
+    mode: { type: String, enum: ['in-person', 'virtual'], default: 'in-person' },
+    // Virtual mode: this round's turns in a random order, and whose turn it is
+    // (an index into turns; equal to turns.length once everyone is done).
+    turns: { type: [turnSchema], default: [] },
+    turnIndex: { type: Number, default: 0 },
+    // Virtual mode chat, oldest first. Only the latest MAX_MESSAGES are kept.
+    messages: { type: [messageSchema], default: [] },
+    messageSeq: { type: Number, default: 0 },
     impostorId: { type: mongoose.Schema.Types.ObjectId, default: null },
     usedWords: { type: [String], default: [] },
     players: { type: [playerSchema], default: [] },

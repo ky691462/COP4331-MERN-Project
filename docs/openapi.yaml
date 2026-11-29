@@ -5,7 +5,7 @@ info:
   description: |
     API for **Impostor**, a party word game. Everyone in a room gets the same
     secret word except one player, the impostor, who only knows the theme.
-    Players give clues out loud, then vote on who they think the impostor is.
+    Players give clues (out loud, or typed in turn in virtual mode), then vote on who they think the impostor is.
 
     1. `POST /register`, then click the link in the email (`POST /verify-email`).
     2. `POST /login` returns a JWT. Click **Authorize** and paste it.
@@ -65,6 +65,7 @@ components:
           description: Host settings, visible to everyone
           properties:
             hints: { type: boolean, example: true, description: Whether the impostor gets a hint each round }
+            mode: { type: string, enum: [in-person, virtual], example: virtual, description: In person = clues out loud. Virtual = typed clues and a chat }
         minPlayers: { type: integer, example: 3 }
         maxPlayers: { type: integer, example: 12 }
         players:
@@ -80,6 +81,36 @@ components:
             word: { type: string, nullable: true, example: Pumpkin, description: Null for the impostor }
             hint: { type: string, nullable: true, example: Orange and round, description: Only for the impostor, and only when hints are on }
             vote: { type: string, nullable: true }
+        turn:
+          type: object
+          nullable: true
+          description: Virtual mode only, from the start of a round to its results. The random clue order and each clue.
+          properties:
+            currentUserId: { type: string, nullable: true, description: Whose turn it is (null once everyone is done or after the clue phase) }
+            done: { type: boolean, description: Everyone has given a clue or been skipped }
+            order:
+              type: array
+              items:
+                type: object
+                properties:
+                  userId: { type: string }
+                  nickname: { type: string, example: Ben }
+                  clue: { type: string, nullable: true, example: Stripes }
+                  skipped: { type: boolean }
+                  isCurrent: { type: boolean }
+        messages:
+          type: array
+          description: The chat (empty unless the game is in virtual mode). The latest 100 lines, oldest first.
+          items:
+            type: object
+            properties:
+              seq: { type: integer, example: 12, description: Counts up, one per line }
+              kind: { type: string, enum: [clue, chat, system] }
+              userId: { type: string, nullable: true }
+              nickname: { type: string, nullable: true }
+              text: { type: string, example: Stripes }
+              round: { type: integer }
+              at: { type: string, format: date-time }
         canStart: { type: boolean }
         result:
           type: object
@@ -354,6 +385,7 @@ paths:
               type: object
               properties:
                 hints: { type: boolean, example: false, description: Give the impostor a hint each round }
+                mode: { type: string, enum: [in-person, virtual], example: virtual, description: How clues are given }
       responses:
         '200': { $ref: '#/components/responses/Game' }
         '400': { $ref: '#/components/responses/Error' }
@@ -373,10 +405,66 @@ paths:
     post:
       tags: [Games]
       summary: Clues are done — open voting (host)
+      description: In virtual mode, every player must have given a clue or been skipped first (409 otherwise).
       security: [{ bearerAuth: [] }]
       parameters: [{ $ref: '#/components/parameters/code' }]
       responses:
         '200': { $ref: '#/components/responses/Game' }
+        '409': { $ref: '#/components/responses/Error' }
+  /games/{code}/clue:
+    post:
+      tags: [Games]
+      summary: Type your clue (virtual mode, only on your turn)
+      description: The clue goes into the chat and the turn passes to the next player. A player who knows the word can't use it in their clue.
+      security: [{ bearerAuth: [] }]
+      parameters: [{ $ref: '#/components/parameters/code' }]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                text: { type: string, maxLength: 40, example: Stripes }
+      responses:
+        '200': { $ref: '#/components/responses/Game' }
+        '400': { $ref: '#/components/responses/Error' }
+        '409': { $ref: '#/components/responses/Error' }
+  /games/{code}/skip:
+    post:
+      tags: [Games]
+      summary: Skip a player who isn't answering (host, virtual mode)
+      security: [{ bearerAuth: [] }]
+      parameters: [{ $ref: '#/components/parameters/code' }]
+      requestBody:
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                userId: { type: string, description: The player the host means to skip. If their turn is already over, nothing is skipped (409). }
+      responses:
+        '200': { $ref: '#/components/responses/Game' }
+        '403': { $ref: '#/components/responses/Error' }
+        '409': { $ref: '#/components/responses/Error' }
+  /games/{code}/chat:
+    post:
+      tags: [Games]
+      summary: Send a chat message (any player, virtual mode, any time)
+      security: [{ bearerAuth: [] }]
+      parameters: [{ $ref: '#/components/parameters/code' }]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                text: { type: string, maxLength: 200, example: Ben's clue was weird }
+      responses:
+        '200': { $ref: '#/components/responses/Game' }
+        '400': { $ref: '#/components/responses/Error' }
+        '403': { $ref: '#/components/responses/Error' }
         '409': { $ref: '#/components/responses/Error' }
   /games/{code}/vote:
     post:
