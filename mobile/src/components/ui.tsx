@@ -176,8 +176,9 @@ export function Tag({ label, odd = false }: { label: string; odd?: boolean }) {
 // `edge` drops the padding so a child can run edge to edge and down to the bottom (login sheet).
 // `bottom` is pinned under the scrolling content (the game's main button), so it
 // is always under your thumb. It sits above the iPhone home bar.
-export function Screen({ children, top, edge = false, bottom }: {
-  children: ReactNode; top?: ReactNode; edge?: boolean; bottom?: ReactNode;
+// overlay: something that floats over the content in a corner (the game's Chat button).
+export function Screen({ children, top, edge = false, bottom, overlay }: {
+  children: ReactNode; top?: ReactNode; edge?: boolean; bottom?: ReactNode; overlay?: ReactNode;
 }) {
   const { colors, holiday } = useApp();
   const insets = useSafeAreaInsets();
@@ -190,6 +191,7 @@ export function Screen({ children, top, edge = false, bottom }: {
           {top}
           {children}
         </ScrollView>
+        {overlay}
       </KeyboardAvoidingView>
       {bottom && (
         <View style={[styles.bottomBar, { paddingBottom: 12 + insets.bottom, backgroundColor: colors.stage, borderTopColor: colors.line }]}>

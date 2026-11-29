@@ -4,7 +4,7 @@ import { Redirect, router, useLocalSearchParams } from 'expo-router';
 import QRCode from 'react-native-qrcode-svg';
 import { Alert, Btn, Chip, CodeTiles, H1, H2, Lifted, Panel, Screen, T, Tag } from '@/components/ui';
 import { ConfirmSheet, HintToggle, ThemePicker, TopBar } from '@/components/parts';
-import { Chat, ClueBox, ModeToggle, TurnList } from '@/components/virtual';
+import { ChatDrawer, ClueModal, ModeToggle, TurnBanner, TurnList } from '@/components/virtual';
 import {
   ApiError, castVote, finishVoting, getThemes, leaveGame, openVoting, sendChat, sendClue, setGameSettings, setGameTheme,
   skipTurn, startRound, WEB_URL,
@@ -15,8 +15,8 @@ import { useGame } from '@/lib/useGame';
 
 // One screen for the whole game; what it shows follows game.status:
 // lobby -> reveal (see your word, give clues) -> voting -> results -> next round.
-// In virtual mode the reveal step also has typed clues in turn, and a chat
-// shows under every step.
+// In virtual mode the reveal step asks each player for a typed clue in turn
+// (a pop-up on your turn), and a Chat button opens free chat at any step.
 const TOO_LATE = 'The game moved on before that went through, so your screen has been updated.';
 
 export default function GameScreen() {
@@ -112,7 +112,10 @@ export default function GameScreen() {
   const bottom = main && <Btn label={main.label} kind={main.kind} busy={busy} disabled={main.disabled} onPress={main.onPress} />;
 
   return (
-    <Screen top={top} bottom={bottom}>
+    <Screen top={top} bottom={bottom}
+      overlay={game.settings.mode === 'virtual'
+        ? <ChatDrawer game={game} onSend={(text) => act(() => sendChat(game.code, text))} />
+        : null}>
       <ConfirmSheet open={confirmLeave} title="Leave this game?"
         body={game.you.isHost
           ? 'You’ll be taken out of the room, and hosting passes to the next player.'
@@ -136,6 +139,7 @@ export default function GameScreen() {
       )}
       {game.status === 'reveal' && (
         <Reveal game={game} hostName={hostName} busy={busy}
+          error={error && error.at === 'reveal' ? error.msg : null}
           onClue={(text) => act(() => sendClue(game.code, text))}
           onSkip={(id) => act(() => skipTurn(game.code, id))} />
       )}
@@ -149,9 +153,8 @@ export default function GameScreen() {
           onMode={(m) => act(() => setGameSettings(game.code, { mode: m }))} />
       )}
 
-      {game.settings.mode === 'virtual' && (
-        <Chat game={game} onSend={(text) => act(() => sendChat(game.code, text))} />
-      )}
+      {/* Room under the last panel so the Chat button never covers it. */}
+      {game.settings.mode === 'virtual' && <View style={{ height: 64 }} />}
     </Screen>
   );
 }
@@ -219,8 +222,8 @@ function Lobby({ game, themes, busy, hostName, onTheme, onHints, onMode }: {
 
 // ---------- Reveal ----------
 // In person: clues are said out loud. Virtual: players type them in turn.
-function Reveal({ game, hostName, busy, onClue, onSkip }: {
-  game: GameState; hostName: string; busy: boolean;
+function Reveal({ game, hostName, busy, error, onClue, onSkip }: {
+  game: GameState; hostName: string; busy: boolean; error: string | null;
   onClue: (text: string) => Promise<boolean>; onSkip: (userId: string) => void;
 }) {
   const { colors } = useApp();
@@ -228,15 +231,28 @@ function Reveal({ game, hostName, busy, onClue, onSkip }: {
   const { isImpostor, word } = game.you;
   const impostorCard = shown && isImpostor;
   const virtual = game.settings.mode === 'virtual' && game.turn !== null;
+  const myTurn = virtual && game.turn!.currentUserId === game.you.userId;
+  const up = virtual ? game.turn!.order.find((t) => t.isCurrent) : undefined;
+  // The clue pop-up opens by itself on your turn. "Not yet" hides it for this round.
+  const [hiddenFor, setHiddenFor] = useState<number | null>(null);
+  const clueOpen = myTurn && hiddenFor !== game.round;
 
   return (
     <>
       <H1 onStage>Your secret</H1>
       <T size={18} color={colors.onStageSoft} style={{ marginBottom: 20 }}>
         {virtual
-          ? 'Tap the card to see it. When it’s your turn, type a one-word clue.'
+          ? 'Tap the card to see it. Players take turns in a random order, and a pop-up asks for your clue when it’s yours.'
           : 'Tap the card to see it. Then take turns giving a one-word clue out loud.'}
       </T>
+
+      {virtual && (
+        <>
+          <TurnBanner game={game} onOpenClue={() => setHiddenFor(null)} />
+          <ClueModal game={game} open={clueOpen} busy={busy} error={clueOpen ? error : null}
+            onClose={() => setHiddenFor(game.round)} onClue={onClue} />
+        </>
+      )}
 
       <Pressable onPress={() => setShown(!shown)} accessibilityRole="button"
         accessibilityLabel={shown ? 'Hide your word' : 'Show your word'} accessibilityState={{ selected: shown }}
@@ -275,11 +291,16 @@ function Reveal({ game, hostName, busy, onClue, onSkip }: {
       </Pressable>
 
       <Panel>
-        <H2>Round {game.round}</H2>
+        <H2>{virtual ? `Round ${game.round} clues` : `Round ${game.round}`}</H2>
         {virtual ? (
           <>
             <TurnList turn={game.turn!} youId={game.you.userId} />
-            <ClueBox game={game} busy={busy} onClue={onClue} onSkip={onSkip} />
+            {/* The host can move past a player who isn't answering. */}
+            {game.you.isHost && up && !myTurn && (
+              <View style={{ alignSelf: 'flex-start' }}>
+                <Btn kind="secondary" label={`Skip ${up.nickname}`} disabled={busy} onPress={() => onSkip(up.userId)} />
+              </View>
+            )}
           </>
         ) : (
           <PlayerList game={game} />
