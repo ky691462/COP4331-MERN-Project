@@ -3,9 +3,9 @@ import { Pressable, Share, View } from 'react-native';
 import { Redirect, router, useLocalSearchParams } from 'expo-router';
 import QRCode from 'react-native-qrcode-svg';
 import { Alert, Btn, Chip, CodeTiles, H1, H2, Lifted, Panel, Screen, T, Tag } from '@/components/ui';
-import { ThemePicker, TopBar } from '@/components/parts';
+import { HintToggle, ThemePicker, TopBar } from '@/components/parts';
 import {
-  ApiError, castVote, finishVoting, getThemes, leaveGame, openVoting, setGameTheme, startRound, WEB_URL,
+  ApiError, castVote, finishVoting, getThemes, leaveGame, openVoting, setGameSettings, setGameTheme, startRound, WEB_URL,
   type GameState, type Theme,
 } from '@/lib/api';
 import { useApp, useHolidaySkin } from '@/lib/app-context';
@@ -93,6 +93,7 @@ export default function GameScreen() {
       {game.status === 'lobby' && (
         <Lobby game={game} themes={themes} busy={busy} hostName={hostName}
           onTheme={(t) => act(() => setGameTheme(game.code, t))}
+          onHints={(on) => act(() => setGameSettings(game.code, { hints: on }))}
           onStart={() => act(() => startRound(game.code))} />
       )}
       {game.status === 'reveal' && (
@@ -106,6 +107,7 @@ export default function GameScreen() {
       {game.status === 'results' && (
         <Results game={game} themes={themes} busy={busy} hostName={hostName}
           onTheme={(t) => act(() => setGameTheme(game.code, t))}
+          onHints={(on) => act(() => setGameSettings(game.code, { hints: on }))}
           onNext={() => act(() => startRound(game.code))} />
       )}
     </Screen>
@@ -113,9 +115,9 @@ export default function GameScreen() {
 }
 
 // ---------- Lobby ----------
-function Lobby({ game, themes, busy, hostName, onTheme, onStart }: {
+function Lobby({ game, themes, busy, hostName, onTheme, onHints, onStart }: {
   game: GameState; themes: Theme[]; busy: boolean; hostName: string;
-  onTheme: (id: string) => void; onStart: () => void;
+  onTheme: (id: string) => void; onHints: (on: boolean) => void; onStart: () => void;
 }) {
   const { colors } = useApp();
   const missing = Math.max(0, game.minPlayers - game.players.length);
@@ -154,6 +156,7 @@ function Lobby({ game, themes, busy, hostName, onTheme, onStart }: {
                 <ThemePicker themes={themes} value={game.theme.id} onChange={onTheme} disabled={busy} />
               </View>
             )}
+            <HintToggle on={game.settings.hints} onChange={onHints} disabled={busy} />
             <Btn label={busy ? 'Dealing…' : 'Start game'} busy={busy} onPress={onStart} disabled={!game.canStart} />
             {missing > 0 && (
               <T size={15} color={colors.muted} style={{ marginTop: 12 }}>
@@ -162,7 +165,10 @@ function Lobby({ game, themes, busy, hostName, onTheme, onStart }: {
             )}
           </>
         ) : (
-          <T size={15} color={colors.muted} style={{ marginTop: 12 }}>The host picks the theme and starts the round.</T>
+          <>
+            <T size={15} color={colors.muted} style={{ marginTop: 12 }}>The host picks the theme and starts the round.</T>
+            <HintsNote game={game} />
+          </>
         )}
       </Panel>
     </>
@@ -207,6 +213,15 @@ function Reveal({ game, busy, hostName, onVote }: {
               <T weight="semibold" size={15} color={impostorCard ? colors.oddInk : colors.ink} style={{ textAlign: 'center' }}>
                 {isImpostor ? `Theme: ${game.theme.emoji} ${game.theme.name}. Blend in.` : 'Don’t say it! Hint at it.'}
               </T>
+              {isImpostor && game.settings.hints && (
+                <View style={{ width: '100%', borderWidth: 2, borderStyle: 'dashed', borderColor: colors.oddInk, borderRadius: 12,
+                  backgroundColor: 'rgba(255,255,255,0.35)', paddingHorizontal: 10, paddingVertical: 8, alignItems: 'center' }}>
+                  <T weight="bold" size={11} color={colors.oddInk} style={{ letterSpacing: 1.2 }}>YOUR HINT</T>
+                  <T weight="bold" size={17} color={colors.oddInk} style={{ textAlign: 'center' }}>
+                    {game.you.hint ?? 'No hint for this word. Bluff!'}
+                  </T>
+                </View>
+              )}
             </>
           )}
         </Lifted>
@@ -277,9 +292,9 @@ function Voting({ game, busy, onVote, onFinish }: {
 }
 
 // ---------- Results ----------
-function Results({ game, themes, busy, hostName, onTheme, onNext }: {
+function Results({ game, themes, busy, hostName, onTheme, onHints, onNext }: {
   game: GameState; themes: Theme[]; busy: boolean; hostName: string;
-  onTheme: (id: string) => void; onNext: () => void;
+  onTheme: (id: string) => void; onHints: (on: boolean) => void; onNext: () => void;
 }) {
   const { colors } = useApp();
   const r = game.result!;
@@ -294,6 +309,7 @@ function Results({ game, themes, busy, hostName, onTheme, onNext }: {
       <T size={18} color={colors.onStageSoft} style={{ marginBottom: 20 }}>
         {youWereIt ? 'You were' : <T weight="heavy" size={18} color={colors.onStage}>{r.impostorNickname}</T>}
         {youWereIt ? '' : ' was'} the impostor. The word was <T weight="heavy" size={18} color={colors.onStage}>{r.word}</T>.
+        {r.hint ? <> The impostor’s hint was <T weight="heavy" size={18} color={colors.onStage}>“{r.hint}”</T>.</> : null}
       </T>
 
       <Panel piece>
@@ -338,14 +354,28 @@ function Results({ game, themes, busy, hostName, onTheme, onNext }: {
                 <ThemePicker themes={themes} value={game.theme.id} onChange={onTheme} disabled={busy} />
               </View>
             )}
+            <HintToggle on={game.settings.hints} onChange={onHints} disabled={busy} />
             <Btn label={busy ? 'Dealing…' : 'Play another round'} busy={busy} onPress={onNext} disabled={!game.canStart} />
             {!game.canStart && <T size={14} color={colors.muted} style={{ marginTop: 10 }}>Need at least {game.minPlayers} players for another round.</T>}
           </>
         ) : (
-          <T size={15} color={colors.muted} style={{ marginTop: 12 }}>Waiting for {hostName} to start the next round. New players can join now.</T>
+          <>
+            <T size={15} color={colors.muted} style={{ marginTop: 12 }}>Waiting for {hostName} to start the next round. New players can join now.</T>
+            <HintsNote game={game} />
+          </>
         )}
       </Panel>
     </>
+  );
+}
+
+// Lets players (not just the host) know whether the impostor gets a hint.
+function HintsNote({ game }: { game: GameState }) {
+  const { colors } = useApp();
+  return (
+    <T size={15} color={colors.muted} style={{ marginTop: 8 }}>
+      Impostor hint: <T weight="heavy" size={15} color={colors.muted}>{game.settings.hints ? 'on' : 'off'}</T>
+    </T>
   );
 }
 

@@ -82,15 +82,21 @@ export interface GameState {
   round: number;
   theme: Theme;
   hostId: string;
+  settings: { hints: boolean }; // host settings, everyone can see them
   minPlayers: number;
   maxPlayers: number;
   players: Player[];
-  you: { userId: string; nickname: string; isHost: boolean; isImpostor: boolean; word: string | null; vote: string | null };
+  you: {
+    userId: string; nickname: string; isHost: boolean; isImpostor: boolean; word: string | null;
+    hint: string | null; // only the impostor gets one, and only when hints are on
+    vote: string | null;
+  };
   canStart: boolean;
   result: null | {
     impostorId: string;
     impostorNickname: string;
     word: string;
+    hint: string | null; // the impostor's hint that round (null if hints were off)
     caught: boolean;
     votes: { userId: string; nickname: string; votes: number; votedFor: string | null }[];
   };
@@ -117,6 +123,8 @@ export const joinGame = (code: string, nickname: string) =>
 export const getGame = (code: string) => request<GameState>('GET', g(code));
 export const setGameTheme = (code: string, theme: string) =>
   request<GameState>('PUT', `${g(code)}/theme`, { theme });
+export const setGameSettings = (code: string, settings: { hints?: boolean }) =>
+  request<GameState>('PUT', `${g(code)}/settings`, settings);
 export const startRound = (code: string) => request<GameState>('POST', `${g(code)}/start`);
 export const openVoting = (code: string) => request<GameState>('POST', `${g(code)}/voting`);
 export const castVote = (code: string, targetId: string) =>

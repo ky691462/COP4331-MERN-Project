@@ -143,3 +143,30 @@ export function ThemePicker({ themes, value, onChange, disabled = false }: {
 }
 
 export { Panel };
+
+// Host setting: does the impostor get a vague hint about the word each round?
+// Same look as the website's switch: a lifted tile with an on/off pill.
+export function HintToggle({ on, onChange, disabled = false }: {
+  on: boolean; onChange: (on: boolean) => void; disabled?: boolean;
+}) {
+  const { colors } = useApp();
+  return (
+    <Pressable onPress={() => onChange(!on)} disabled={disabled}
+      accessibilityRole="switch" accessibilityState={{ checked: on, disabled }} accessibilityLabel="Impostor hint"
+      style={{ marginBottom: 16, opacity: disabled ? 0.75 : 1 }}>
+      <Lifted radius={10} lift={on ? 4 : 0} bg={on ? colors.paper : colors.haze}
+        innerStyle={{ flexDirection: 'row', alignItems: 'center', gap: 12, paddingHorizontal: 12, paddingVertical: 10 }}>
+        <View style={{ flex: 1 }}>
+          <T weight="bold" size={15}>Impostor hint</T>
+          <T size={13} color={colors.muted}>
+            {on ? 'The impostor gets a vague hint about the word.' : 'Off: the impostor only sees the theme.'}
+          </T>
+        </View>
+        <View style={{ width: 48, height: 28, borderRadius: 14, borderWidth: 2, borderColor: colors.line, padding: 2,
+          backgroundColor: on ? colors.ink : colors.paper, alignItems: on ? 'flex-end' : 'flex-start' }}>
+          <View style={{ width: 20, height: 20, borderRadius: 10, backgroundColor: on ? colors.paper : colors.ink }} />
+        </View>
+      </Lifted>
+    </Pressable>
+  );
+}
