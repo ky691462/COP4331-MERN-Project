@@ -12,12 +12,12 @@ function JoinQR({ code }: { code: string }) {
       .catch(() => setSvg(''));
   }, [url]);
 
-  if (!svg) return null;
-
+  // The box is drawn right away at its full size and the code fills it in a moment
+  // later, so nothing below it jumps (Lighthouse layout shift / CLS).
   return (
     <figure className="qr">
       <div className="qr-img" role="img" aria-label={`QR code to join room ${code}`}
-        dangerouslySetInnerHTML={{ __html: svg }} />
+        aria-busy={!svg} dangerouslySetInnerHTML={{ __html: svg }} />
       <figcaption>Scan with a phone camera to join</figcaption>
     </figure>
   );

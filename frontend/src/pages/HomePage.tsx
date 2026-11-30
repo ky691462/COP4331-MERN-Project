@@ -1,7 +1,7 @@
 import { useEffect, useState, type FormEvent } from 'react';
 import { useNavigate, useSearchParams } from 'react-router-dom';
 import Field from '../components/Field';
-import ThemePicker from '../components/ThemePicker';
+import ThemePicker, { ThemePickerPlaceholder } from '../components/ThemePicker';
 import TopBar from '../components/TopBar';
 import HolidayDecor from '../components/HolidayDecor';
 import { createGame, getThemes, joinGame, type Theme } from '../lib/api';
@@ -18,6 +18,7 @@ function HomePage() {
 
   // Host state
   const [themes, setThemes] = useState<Theme[]>([]);
+  const [themesLoading, setThemesLoading] = useState(true);
   const [theme, setTheme] = useState('classic');
   const [hostNick, setHostNick] = useState(user?.firstName ?? '');
   const [hostMsg, setHostMsg] = useState('');
@@ -39,7 +40,8 @@ function HomePage() {
         setThemes(res.themes);
         if (res.featured[0]) setTheme(res.featured[0]); // in-season holiday first
       })
-      .catch(() => setHostMsg('Could not load the word themes. Refresh to try again.'));
+      .catch(() => setHostMsg('Could not load the word themes. Refresh to try again.'))
+      .finally(() => setThemesLoading(false));
   }, []);
 
   if (!user) return null;
@@ -105,7 +107,9 @@ function HomePage() {
             <h2 id="host-title">Host a game</h2>
             <p>Pick a theme for the secret words, then share your room code.</p>
             <form onSubmit={doHost}>
-              {themes.length > 0 && <ThemePicker themes={themes} value={theme} onChange={setTheme} />}
+              {themes.length > 0
+                ? <ThemePicker themes={themes} value={theme} onChange={setTheme} />
+                : themesLoading && <ThemePickerPlaceholder />}
               <Field id="hostNick" label="Your nickname" required maxLength={20}
                 value={hostNick} onChange={(e) => setHostNick(e.target.value)} />
               <button type="submit" className="btn btn-primary" disabled={hosting || themes.length === 0}>

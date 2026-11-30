@@ -3,7 +3,7 @@ import { Link, useNavigate, useParams } from 'react-router-dom';
 import TopBar from '../components/TopBar';
 import CodeTiles from '../components/CodeTiles';
 import JoinQR from '../components/JoinQR';
-import ThemePicker from '../components/ThemePicker';
+import ThemePicker, { ThemePickerPlaceholder } from '../components/ThemePicker';
 import HolidayDecor from '../components/HolidayDecor';
 import HintToggle from '../components/HintToggle';
 import ConfirmDialog from '../components/ConfirmDialog';
@@ -32,13 +32,14 @@ function GamePage() {
   // An action's error stays up only while the game is still on the screen it happened on.
   const [error, setError] = useState<{ msg: string; at: GameState['status'] } | null>(null);
   const [busy, setBusy] = useState(false);
-  const [themes, setThemes] = useState<Theme[]>([]);
+  // null = still loading (a same-size placeholder shows), [] = failed to load (no picker)
+  const [themes, setThemes] = useState<Theme[] | null>(null);
   const [confirmLeave, setConfirmLeave] = useState(false);
   useIdleLogout();
   useHoliday(game?.theme.id);
 
   useEffect(() => {
-    getThemes().then((res) => setThemes(res.themes)).catch(() => { /* picker just won't show */ });
+    getThemes().then((res) => setThemes(res.themes)).catch(() => setThemes([])); // [] = picker just won't show
   }, []);
 
   // Run a game action; its reply replaces the state right away.
@@ -165,7 +166,7 @@ function GamePage() {
 
 // ---------- Lobby ----------
 function Lobby({ game, themes, busy, hostName, onTheme, onHints, onMode, onStart }: {
-  game: GameState; themes: Theme[]; busy: boolean; hostName: string;
+  game: GameState; themes: Theme[] | null; busy: boolean; hostName: string;
   onTheme: (id: string) => void; onHints: (on: boolean) => void; onMode: (m: GameMode) => void; onStart: () => void;
 }) {
   const [copied, setCopied] = useState(false);
@@ -201,7 +202,7 @@ function Lobby({ game, themes, busy, hostName, onTheme, onHints, onMode, onStart
           <PlayerList game={game} />
           {game.you.isHost ? (
             <>
-              {themes.length > 0 && (
+              {themes === null ? <ThemePickerPlaceholder /> : themes.length > 0 && (
                 <ThemePicker themes={themes} value={game.theme.id} onChange={onTheme} disabled={busy} name="lobby-theme" />
               )}
               <ModeToggle mode={game.settings.mode} onChange={onMode} disabled={busy} />
@@ -384,7 +385,7 @@ function Voting({ game, busy, onVote, onFinish }: {
 
 // ---------- Results ----------
 function Results({ game, themes, busy, hostName, onTheme, onHints, onMode, onNext }: {
-  game: GameState; themes: Theme[]; busy: boolean; hostName: string;
+  game: GameState; themes: Theme[] | null; busy: boolean; hostName: string;
   onTheme: (id: string) => void; onHints: (on: boolean) => void; onMode: (m: GameMode) => void; onNext: () => void;
 }) {
   const r = game.result!;
@@ -428,7 +429,7 @@ function Results({ game, themes, busy, hostName, onTheme, onHints, onMode, onNex
           <p className="note">Catch the impostor: +1 for each correct vote. Impostor escapes: +2.</p>
           {game.you.isHost ? (
             <>
-              {themes.length > 0 && (
+              {themes === null ? <ThemePickerPlaceholder /> : themes.length > 0 && (
                 <ThemePicker themes={themes} value={game.theme.id} onChange={onTheme} disabled={busy} name="next-theme" />
               )}
               <ModeToggle mode={game.settings.mode} onChange={onMode} disabled={busy} />

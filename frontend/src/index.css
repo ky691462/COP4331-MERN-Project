@@ -331,6 +331,10 @@ form + .alert { margin-top: 1.1rem; }
   background: var(--ok-bg); color: var(--ok-text); border-radius: 4px; padding: 0.05rem 0.35rem;
 }
 fieldset:disabled .theme-opt { cursor: wait; opacity: 0.75; }
+/* Loading placeholder: same tiles, empty and calm (see ThemePickerPlaceholder) */
+.theme-legend { font-weight: 700; font-size: 0.95rem; margin: 0 0 0.5rem; }
+.theme-opt-placeholder { cursor: default; opacity: 0.5; }
+.theme-opt-placeholder .theme-badge { background: transparent; }
 
 /* Host's "Impostor hint" on/off switch (same piece style as the theme tiles) */
 .hint-toggle {

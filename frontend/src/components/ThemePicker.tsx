@@ -37,4 +37,26 @@ function ThemePicker({ themes, value, onChange, disabled = false, name = 'theme'
   );
 }
 
+// Same size as the real picker, shown while the themes are still loading.
+// Lighthouse: without it the picker pops in a moment after the page draws and
+// pushes the nickname box and button down, which counts as layout shift (CLS).
+// The counts match the backend's list (10 everyday themes, 5 holidays, one in season).
+export function ThemePickerPlaceholder() {
+  const tile = (i: number, badge = false) => (
+    <span key={i} className="theme-opt theme-opt-placeholder">
+      <span className="theme-emoji">&nbsp;</span>
+      <span className="theme-name">&nbsp;</span>
+      {badge && <span className="theme-badge">&nbsp;</span>}
+    </span>
+  );
+  return (
+    <div className="theme-picker" aria-busy="true">
+      <p className="theme-legend">Word theme</p>
+      <div className="theme-grid" aria-hidden="true">{Array.from({ length: 10 }, (_, i) => tile(i))}</div>
+      <p className="theme-sub" aria-hidden="true">&nbsp;</p>
+      <div className="theme-grid" aria-hidden="true">{Array.from({ length: 5 }, (_, i) => tile(i, i === 0))}</div>
+    </div>
+  );
+}
+
 export default ThemePicker;
